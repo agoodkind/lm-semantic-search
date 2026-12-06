@@ -123,10 +123,12 @@ func TestWorktreeReusesDeclaredSourceAndEmbedsOnlyMissingChunks(t *testing.T) {
 
 	siblingRun := harness.waitForJob(harness.startIndexAt(sibling))
 	requireCompleted(t, siblingRun)
-	requireEmbeddedWithoutReuse(t, siblingRun)
-	extraFileChunks := siblingRun.GetProgress().GetChunksEmbedded() - sourceChunks
+	if reused := siblingRun.GetProgress().GetChunksReused(); reused != sourceChunks {
+		t.Fatalf("The sibling reused %d main checkout chunks instead of %d.", reused, sourceChunks)
+	}
+	extraFileChunks := siblingRun.GetProgress().GetChunksEmbedded()
 	if extraFileChunks <= 0 {
-		t.Fatalf("The sibling build embedded %d chunks but must embed more than the source build's %d chunks.", siblingRun.GetProgress().GetChunksEmbedded(), sourceChunks)
+		t.Fatal("The sibling did not embed its extra file.")
 	}
 
 	targetRun := harness.waitForJob(harness.startIndexWithSourceAt(target, repository))
@@ -216,7 +218,7 @@ func TestWorktreeBuildsWithoutReuseWhenDeclaredSourceCollectionIsUnreadable(t *t
 	harness.requireReuseReason(target, view.WorktreeReuseAvailable)
 }
 
-func TestWorktreeWithoutDeclaredSourceEmbedsEveryChunk(t *testing.T) {
+func TestWorktreeWithoutDeclaredSourceReusesMainCheckout(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
 	target := addNestedWorktree(t, repository)
@@ -226,9 +228,9 @@ func TestWorktreeWithoutDeclaredSourceEmbedsEveryChunk(t *testing.T) {
 
 	targetRun := harness.waitForJob(harness.startIndexAt(target))
 	requireCompleted(t, targetRun)
-	requireEmbeddedWithoutReuse(t, targetRun)
-	if embedded := targetRun.GetProgress().GetChunksEmbedded(); embedded != sourceRun.GetProgress().GetChunksEmbedded() {
-		t.Fatalf("The worktree without a declared source embedded %d chunks instead of matching the identical sibling's %d chunks.", embedded, sourceRun.GetProgress().GetChunksEmbedded())
+	requireReusedWithoutEmbedding(t, targetRun)
+	if reused := targetRun.GetProgress().GetChunksReused(); reused != sourceRun.GetProgress().GetChunksEmbedded() {
+		t.Fatalf("The worktree reused %d chunks, want %d from the main checkout.", reused, sourceRun.GetProgress().GetChunksEmbedded())
 	}
 	if strings.Contains(harness.indexStatusAt(target).GetDisplayText(), "worktree_reuse_unavailable_reason=") {
 		t.Fatalf("The status must omit the reuse reason field from status text %s.", harness.indexStatusAt(target).GetDisplayText())

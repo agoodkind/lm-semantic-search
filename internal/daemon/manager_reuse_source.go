@@ -32,8 +32,8 @@ const (
 )
 
 type jobContentReusePlan struct {
-	lookup contentReuseLookup
-	source *jobSourceReuse
+	lookup  contentReuseLookup
+	sources []*jobSourceReuse
 }
 
 func (manager *Manager) selectWorktreeReuseSourceLocked(
@@ -104,52 +104,90 @@ func (manager *Manager) jobContentReusePlan(
 	ctx context.Context,
 	job model.Job,
 ) jobContentReusePlan {
-	if _, inRepository := gitworktree.Resolve(job.CanonicalPath); !inRepository {
-		return jobContentReusePlan{lookup: contentReuseLookupStoreWide, source: nil}
+	info, inRepository := gitworktree.Resolve(job.CanonicalPath)
+	if !inRepository {
+		return jobContentReusePlan{lookup: contentReuseLookupStoreWide, sources: nil}
 	}
 
 	manager.mu.Lock()
 	target := manager.codebases[job.CodebaseID]
-	selection := manager.selectWorktreeReuseSourceLocked(target.WorktreeSourcePath, job.Config)
+	recorded := manager.selectWorktreeReuseSourceLocked(target.WorktreeSourcePath, job.Config)
+	main := manager.selectMainReuseSourceLocked(info, job.Config)
 	manager.mu.Unlock()
 
-	if selection.unavailable != view.WorktreeReuseAvailable {
+	plan := jobContentReusePlan{lookup: contentReuseLookupListedCollections, sources: nil}
+	if recorded.unavailable == view.WorktreeReuseAvailable {
+		plan.sources = append(plan.sources, sourceReuseForJob(job.ID, recorded))
 		slog.InfoContext(
 			ctx,
-			"job reads no source collection",
+			"job reuses vectors from the recorded source",
 			"job_id",
 			job.ID,
 			"codebase_id",
 			job.CodebaseID,
 			"source_path",
-			selection.sourcePath,
-			"reason",
-			string(selection.unavailable),
+			recorded.sourcePath,
+			"source_codebase_id",
+			recorded.sourceCodebaseID,
+			"source_collection",
+			recorded.sourceCollection,
 		)
-
-		return jobContentReusePlan{lookup: contentReuseLookupListedCollections, source: nil}
+	} else {
+		slog.InfoContext(
+			ctx,
+			"job reads no recorded source collection",
+			"job_id",
+			job.ID,
+			"codebase_id",
+			job.CodebaseID,
+			"source_path",
+			recorded.sourcePath,
+			"reason",
+			string(recorded.unavailable),
+		)
 	}
 
-	slog.InfoContext(
-		ctx,
-		"job reuses vectors from the recorded source",
-		"job_id",
-		job.ID,
-		"codebase_id",
-		job.CodebaseID,
-		"source_path",
-		selection.sourcePath,
-		"source_codebase_id",
-		selection.sourceCodebaseID,
-		"source_collection",
-		selection.sourceCollection,
+	if main.sourceCollection != "" && main.sourceCollection != recorded.sourceCollection {
+		plan.sources = append(plan.sources, sourceReuseForJob(job.ID, main))
+		slog.DebugContext(
+			ctx,
+			"job can reuse vectors from the main checkout",
+			"job_id",
+			job.ID,
+			"codebase_id",
+			job.CodebaseID,
+			"source_path",
+			main.sourcePath,
+			"source_codebase_id",
+			main.sourceCodebaseID,
+			"source_collection",
+			main.sourceCollection,
+		)
+	}
+
+	return plan
+}
+
+func (manager *Manager) selectMainReuseSourceLocked(
+	info gitworktree.Info,
+	indexConfig model.IndexConfig,
+) worktreeReuseSelection {
+	if !info.Linked {
+		var selection worktreeReuseSelection
+		return selection
+	}
+
+	return manager.selectWorktreeReuseSourceLocked(
+		gitworktree.MainWorktreeRoot(info.CommonDir),
+		indexConfig,
 	)
-	source := &jobSourceReuse{
-		jobID:      job.ID,
+}
+
+func sourceReuseForJob(jobID string, selection worktreeReuseSelection) *jobSourceReuse {
+	return &jobSourceReuse{
+		jobID:      jobID,
 		sourcePath: selection.sourcePath,
 		collection: selection.sourceCollection,
 		disabled:   atomic.Bool{},
 	}
-
-	return jobContentReusePlan{lookup: contentReuseLookupListedCollections, source: source}
 }

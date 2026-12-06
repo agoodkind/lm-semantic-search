@@ -238,6 +238,18 @@ func linkedWorktreeAdminDir(commonDir string, worktreeRoot string) string {
 	return ""
 }
 
+// MainWorktreeRoot returns the checkout that owns a standard .git directory.
+//
+// Linked worktrees share the common directory of that checkout. For example,
+// a common directory of /src/repo/.git identifies /src/repo.
+func MainWorktreeRoot(commonDir string) string {
+	if filepath.Base(commonDir) == ".git" {
+		return filepath.Dir(commonDir)
+	}
+
+	return ""
+}
+
 // SiblingWorktreeRoots returns the resolved worktree roots that share
 // commonDir, including the main worktree, sorted. Roots whose directory no
 // longer exists on disk are omitted, so a stale pointer (a worktree moved
@@ -261,8 +273,8 @@ func SiblingWorktreeRoots(commonDir string) []string {
 	}
 
 	// The main worktree root is the parent of a standard ".git" common dir.
-	if filepath.Base(commonDir) == ".git" {
-		addRoot(filepath.Dir(commonDir))
+	if root := MainWorktreeRoot(commonDir); root != "" {
+		addRoot(root)
 	}
 
 	entries, err := os.ReadDir(filepath.Join(commonDir, "worktrees"))

@@ -612,9 +612,9 @@ func TestWorktreeBuildReadsTargetAndDeclaredSource(t *testing.T) {
 	requireWorktreeReuseReads(t, fake, []string{"cc_feature", "cc_repo"})
 }
 
-func TestWorktreeBuildWithoutDeclaredSourceReadsOnlyTarget(t *testing.T) {
+func TestWorktreeBuildWithoutDeclaredSourceReadsTargetAndMain(t *testing.T) {
 	fake := startWorktreeReuseBuild(t, false)
-	requireWorktreeReuseReads(t, fake, []string{"cc_feature"})
+	requireWorktreeReuseReads(t, fake, []string{"cc_feature", "cc_repo"})
 }
 
 func registerSiblingCodebase(

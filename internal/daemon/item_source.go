@@ -190,7 +190,7 @@ func newCodeItemSource(
 		codebaseID:     codebaseID,
 		canonicalPath:  canonicalPath,
 		collectionName: "",
-		contentReuse:   jobContentReusePlan{lookup: contentReuseLookupStoreWide, source: nil},
+		contentReuse:   jobContentReusePlan{lookup: contentReuseLookupStoreWide, sources: nil},
 		config:         config,
 	}
 }
@@ -317,7 +317,7 @@ func (source codeItemSource) reuseSource(relativePath string) itemReuseSource {
 			CollectionName: "",
 			RelativePath:   "",
 			Scope:          itemReuseScopeNone,
-			ContentReuse:   jobContentReusePlan{lookup: contentReuseLookupStoreWide, source: nil},
+			ContentReuse:   jobContentReusePlan{lookup: contentReuseLookupStoreWide, sources: nil},
 		}
 	}
 
