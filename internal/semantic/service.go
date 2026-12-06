@@ -110,6 +110,7 @@ type Service struct {
 	reconciliationCancel           context.CancelFunc
 	reconciliationWork             sync.WaitGroup
 	closeOnce                      sync.Once
+	catalogDimensionState          catalogDimensionState
 	reuseCatalogReady              sync.Map
 	reuseCatalogMutex              sync.Mutex
 	reuseCatalogAppendMutex        sync.Mutex
@@ -141,40 +142,7 @@ type Service struct {
 // NewService constructs the semantic search runtime.
 func NewService(ctx context.Context, cfg config.Config) (*Service, error) {
 	if strings.TrimSpace(cfg.MilvusAddress) == "" {
-		service := &Service{
-			cfg:                            cfg,
-			embedder:                       nil,
-			milvus:                         nil,
-			insertRows:                     nil,
-			available:                      atomic.Bool{},
-			reconnectCancel:                nil,
-			reconnectDone:                  nil,
-			reconciliationMutex:            sync.Mutex{},
-			reconciliationCancel:           nil,
-			reconciliationWork:             sync.WaitGroup{},
-			closeOnce:                      sync.Once{},
-			reuseCatalogReady:              sync.Map{},
-			reuseCatalogMutex:              sync.Mutex{},
-			reuseCatalogAppendMutex:        sync.Mutex{},
-			reuseVectorDimensions:          sync.Map{},
-			reuseVectorDimensionMutex:      sync.Mutex{},
-			reuseVectorDimensionGeneration: make(map[string]uint64),
-			collectionLoads: collectionLoadCoordinator{
-				mutex:   sync.Mutex{},
-				flights: nil,
-			},
-			loadGates:                   newCollectionLoadGates(),
-			residency:                   nil,
-			ensuredSplitPartColumns:     sync.Map{},
-			ensuredReuseIdentityColumns: sync.Map{},
-			mmapPolicyVersions:          make(map[string]int),
-			mmapPolicyMutex:             sync.Mutex{},
-			mmapPolicyGeneration:        make(map[string]uint64),
-			mmapPolicyFailures:          make(map[string]mmapPolicyFailure),
-		}
-		service.initializeResidencyController()
-
-		return service, nil
+		return newService(cfg, nil), nil
 	}
 
 	embedder, err := embeddingprovider.New(ctx, cfg)
@@ -191,38 +159,7 @@ func NewService(ctx context.Context, cfg config.Config) (*Service, error) {
 		return nil, fmt.Errorf("create embedding provider: %w", err)
 	}
 
-	service := &Service{
-		cfg:                            cfg,
-		embedder:                       embedder,
-		milvus:                         nil,
-		insertRows:                     nil,
-		available:                      atomic.Bool{},
-		reconnectCancel:                nil,
-		reconnectDone:                  nil,
-		reconciliationMutex:            sync.Mutex{},
-		reconciliationCancel:           nil,
-		reconciliationWork:             sync.WaitGroup{},
-		closeOnce:                      sync.Once{},
-		reuseCatalogReady:              sync.Map{},
-		reuseCatalogMutex:              sync.Mutex{},
-		reuseCatalogAppendMutex:        sync.Mutex{},
-		reuseVectorDimensions:          sync.Map{},
-		reuseVectorDimensionMutex:      sync.Mutex{},
-		reuseVectorDimensionGeneration: make(map[string]uint64),
-		collectionLoads: collectionLoadCoordinator{
-			mutex:   sync.Mutex{},
-			flights: nil,
-		},
-		loadGates:                   newCollectionLoadGates(),
-		residency:                   nil,
-		ensuredSplitPartColumns:     sync.Map{},
-		ensuredReuseIdentityColumns: sync.Map{},
-		mmapPolicyVersions:          make(map[string]int),
-		mmapPolicyMutex:             sync.Mutex{},
-		mmapPolicyGeneration:        make(map[string]uint64),
-		mmapPolicyFailures:          make(map[string]mmapPolicyFailure),
-	}
-	service.initializeResidencyController()
+	service := newService(cfg, embedder)
 
 	client, err := service.dialMilvus(ctx)
 	if err != nil {
@@ -257,6 +194,44 @@ func NewService(ctx context.Context, cfg config.Config) (*Service, error) {
 	}
 
 	return service, nil
+}
+
+func newService(cfg config.Config, embedder embedding.Provider) *Service {
+	service := &Service{
+		cfg:                            cfg,
+		embedder:                       embedder,
+		milvus:                         nil,
+		insertRows:                     nil,
+		available:                      atomic.Bool{},
+		reconnectCancel:                nil,
+		reconnectDone:                  nil,
+		reconciliationMutex:            sync.Mutex{},
+		reconciliationCancel:           nil,
+		reconciliationWork:             sync.WaitGroup{},
+		closeOnce:                      sync.Once{},
+		catalogDimensionState:          initialCatalogDimensionState(),
+		reuseCatalogReady:              sync.Map{},
+		reuseCatalogMutex:              sync.Mutex{},
+		reuseCatalogAppendMutex:        sync.Mutex{},
+		reuseVectorDimensions:          sync.Map{},
+		reuseVectorDimensionMutex:      sync.Mutex{},
+		reuseVectorDimensionGeneration: make(map[string]uint64),
+		collectionLoads: collectionLoadCoordinator{
+			mutex:   sync.Mutex{},
+			flights: nil,
+		},
+		loadGates:                   newCollectionLoadGates(),
+		residency:                   nil,
+		ensuredSplitPartColumns:     sync.Map{},
+		ensuredReuseIdentityColumns: sync.Map{},
+		mmapPolicyVersions:          make(map[string]int),
+		mmapPolicyMutex:             sync.Mutex{},
+		mmapPolicyGeneration:        make(map[string]uint64),
+		mmapPolicyFailures:          make(map[string]mmapPolicyFailure),
+	}
+	service.initializeResidencyController()
+
+	return service
 }
 
 // Close shuts down external resources held by the semantic service.

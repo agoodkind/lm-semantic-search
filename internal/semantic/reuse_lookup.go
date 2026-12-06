@@ -115,7 +115,11 @@ func (service *Service) loadCatalogReuse(
 	contentsByStorageKey map[string]string,
 	reuse map[string]model.ReuseVector,
 ) error {
-	dimension := int(service.cfg.EmbeddingDimension)
+	dimension, err := service.catalogDimension(ctx)
+	if err != nil {
+		return err
+	}
+
 	if dimension <= 0 {
 		return nil
 	}

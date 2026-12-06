@@ -26,6 +26,8 @@ func (service *Service) embedBatchWithProgress(
 		return result, fmt.Errorf("embed provider batch: %w", err)
 	}
 
+	service.observeCatalogDimension(result.Vectors)
+
 	if counter, found := ctx.Value(embeddingCallCounterKey{}).(*embeddingCallCounter); found {
 		counter.completed++
 	}

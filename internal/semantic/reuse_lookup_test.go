@@ -1085,6 +1085,44 @@ func TestBoundedContentReuseReadsCatalogAndTarget(t *testing.T) {
 	}
 }
 
+func TestCatalogReuseDiscoversUnsetModelDimensionOnce(t *testing.T) {
+	const content = "catalog dimension sample"
+	const modelName = "current-model"
+	vector := make([]float32, reuseLookupTestDimension)
+	vector[0] = 1
+	service, server, embedder := newPublicReuseLookupTestService(
+		t,
+		[]reuseLookupRow{
+			{
+				id:     reuseCatalogRowKey(contentHash(content), modelName),
+				vector: vector,
+			},
+		},
+	)
+	service.cfg.EmbeddingDimension = 0
+	server.catalogPresent = true
+
+	for range 2 {
+		reuse, err := service.LoadReuseVectorsForContentsInCollection(
+			context.Background(),
+			"reuse_source",
+			[]model.StoredChunk{{Content: content}},
+		)
+		if err != nil {
+			t.Fatalf("load catalog reuse: %v", err)
+		}
+
+		match := reuse[contentVectorKey(content)]
+		if match.Origin != model.ReuseOriginCatalog || !slices.Equal(match.Vector, vector) {
+			t.Fatal("catalog did not supply the existing vector")
+		}
+	}
+
+	if got := embedder.callCount(); got != 1 {
+		t.Fatalf("dimension probe called the provider %d times, want 1", got)
+	}
+}
+
 func TestLoadReuseVectorsForContentsUsesSourceSchemaDimension(t *testing.T) {
 	content := "schema dimension reuse content"
 	vector := make([]float32, reuseLookupTestDimension)
@@ -1103,6 +1141,7 @@ func TestLoadReuseVectorsForContentsUsesSourceSchemaDimension(t *testing.T) {
 		},
 	)
 	service.cfg.EmbeddingDimension = 0
+	service.observeCatalogDimension([][]float32{vector})
 
 	reuse, err := service.LoadReuseVectorsForContents(
 		context.Background(),
@@ -1149,9 +1188,9 @@ func TestLoadReuseVectorsForContentsUsesSourceSchemaDimension(t *testing.T) {
 		t.Fatalf("Milvus schema mutation calls = %d, want 0", server.schemaMutationCallCount())
 	}
 
-	if server.catalogDescribeCallCount() != 0 {
+	if server.catalogDescribeCallCount() != 1 {
 		t.Fatalf(
-			"reuse catalog DescribeCollection calls = %d, want 0",
+			"reuse catalog DescribeCollection calls = %d, want 1",
 			server.catalogDescribeCallCount(),
 		)
 	}

@@ -78,6 +78,10 @@ The activity rows report the counts so far for each active job.
 
 ## Milvus embedding lookup
 
+When the dimension is unset, LMS learns the vector width from the embedding
+provider and uses it to select the shared catalog. The daemon reuses the
+observed width for later lookups.
+
 Each step passes only chunks that still need an embedding to the next step.
 
 ```mermaid
