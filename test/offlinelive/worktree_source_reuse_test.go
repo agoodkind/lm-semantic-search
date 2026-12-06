@@ -3,6 +3,7 @@
 package offlinelive
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +137,9 @@ func TestWorktreeReusesDeclaredSourceAndEmbedsOnlyMissingChunks(t *testing.T) {
 	if reused := targetRun.GetProgress().GetChunksReused(); reused != sourceChunks {
 		t.Fatalf("The target build reused %d chunks instead of %d.", reused, sourceChunks)
 	}
+	if reused := targetRun.GetProgress().GetChunksReusedFromMainCheckout(); reused != sourceChunks {
+		t.Fatalf("The target build reports %d chunks from the recorded main checkout, want %d.", reused, sourceChunks)
+	}
 	wantEmbedded := 2 * extraFileChunks
 	if embedded := targetRun.GetProgress().GetChunksEmbedded(); embedded != wantEmbedded {
 		t.Fatalf("The target build embedded %d chunks instead of %d.", embedded, wantEmbedded)
@@ -226,15 +230,51 @@ func TestWorktreeWithoutDeclaredSourceReusesMainCheckout(t *testing.T) {
 	sourceRun := harness.waitForJob(harness.startIndexAt(repository))
 	requireCompleted(t, sourceRun)
 
+	before := mainCheckoutReuseTotal(t, harness)
 	targetRun := harness.waitForJob(harness.startIndexAt(target))
 	requireCompleted(t, targetRun)
 	requireReusedWithoutEmbedding(t, targetRun)
-	if reused := targetRun.GetProgress().GetChunksReused(); reused != sourceRun.GetProgress().GetChunksEmbedded() {
-		t.Fatalf("The worktree reused %d chunks, want %d from the main checkout.", reused, sourceRun.GetProgress().GetChunksEmbedded())
+	progress := targetRun.GetProgress()
+	if got, want := progress.GetChunksReusedFromMainCheckout(), sourceRun.GetProgress().GetChunksEmbedded(); got != want {
+		t.Fatalf("The job reports %d chunks reused from the main checkout, want %d.", got, want)
+	}
+	if got := progress.GetChunksReusedFromCatalog(); got != 0 {
+		t.Fatalf("The offline job reports %d chunks reused from the Milvus catalog, want 0.", got)
+	}
+	details, err := harness.client.GetJob(correlatedContext(), &pb.GetJobRequest{JobId: targetRun.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLine := fmt.Sprintf("chunks_reused_from_main_checkout=%d", progress.GetChunksReused())
+	if !strings.Contains(details.GetDisplayText(), wantLine) {
+		t.Fatalf("Job text does not contain %q: %s", wantLine, details.GetDisplayText())
+	}
+	if !strings.Contains(details.GetDisplayText(), "chunks_embedded=0") ||
+		strings.ContainsAny(details.GetDisplayText(), "🧩├└") {
+		t.Fatalf("Job uses an unexpected chunk breakdown: %s", details.GetDisplayText())
+	}
+	if got, want := mainCheckoutReuseTotal(t, harness)-before, int64(progress.GetChunksReused()); got != want {
+		t.Fatalf("Daemon status reports %d reused chunks from the main checkout, want %d.", got, want)
 	}
 	if strings.Contains(harness.indexStatusAt(target).GetDisplayText(), "worktree_reuse_unavailable_reason=") {
 		t.Fatalf("The status must omit the reuse reason field from status text %s.", harness.indexStatusAt(target).GetDisplayText())
 	}
+}
+
+func mainCheckoutReuseTotal(t *testing.T, harness *harness) int64 {
+	t.Helper()
+	status, err := harness.client.GetStatus(correlatedContext(), &pb.GetStatusRequest{})
+	if err != nil {
+		t.Fatalf("read daemon status: %v", err)
+	}
+	for _, metric := range status.GetMetrics() {
+		if metric.GetName() == "embed_chunks_reused_from_main_checkout_total" {
+			return metric.GetIntValue()
+		}
+	}
+	t.Fatal("Daemon status omits the main checkout reuse counter.")
+
+	return 0
 }
 
 func TestParentBuildReusesAndAbsorbsIndexedSubdirectory(t *testing.T) {

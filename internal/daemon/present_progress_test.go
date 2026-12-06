@@ -122,7 +122,7 @@ func TestResolveProgressSurfaceResumingIngest(t *testing.T) {
 		t.Fatalf("reused row missing on a reuse-capable pass: %+v", breakdown.ChunkRows)
 	}
 
-	if !strings.Contains(got.ScopeLine, "1,004 conversations added · 7 modified") {
+	if !strings.Contains(got.ScopeLine, "1,004 conversations added, 7 modified") {
 		t.Fatalf("scope line = %q, want the typed classification", got.ScopeLine)
 	}
 }

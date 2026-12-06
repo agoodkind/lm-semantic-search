@@ -375,56 +375,27 @@ func (service *Service) insertChunksBatched(
 			return err
 		}
 
-		reused := embedded.reused
-
-		keptChunks, keptVectors := filterEmbeddedChunks(embeddingBatch, embedded.vectors)
-		keptModels := embeddedRowModels(embedded)
-		catalogVectors := newlyEmbeddedReuseCatalog(keptChunks, keptVectors, reuse)
-
-		if emptyRefused := collectEmptyRefusedChunks(embeddingBatch, embedded); len(
-			emptyRefused,
-		) > 0 {
-			logEmptyContentRefused(ctx, collectionName, emptyRefused)
-			refusedEmptyInputs += safeInt32FromInt(len(emptyRefused))
+		prepared, err := service.prepareEmbeddedBatch(
+			ctx,
+			collectionName,
+			embeddingBatch,
+			embedded,
+			reuse,
+		)
+		if err != nil {
+			return err
 		}
 
-		// A reused chunk never reaches the embedder, so it cannot be refused and
-		// cannot enter this retry queue. The chunks-only constructor therefore
-		// correctly charges every retry input against the token budget.
-		oversized := collectOversizedChunks(embeddingBatch, embedded)
-		if len(oversized) > 0 {
-			retryChunks, retryVectors, dropped, retryErr := EmbedChunksSplittingOversize(
-				ctx,
-				oversized,
-				config.ActiveEmbedTokenLimit(service.cfg),
-				NewChunkPacker(
-					service.cfg.EmbeddingBatchSize,
-					service.cfg.EmbeddingBatchTokenBudget,
-				),
-				service.embedBatchWithProgress,
-			)
-			if retryErr != nil {
-				return retryErr
-			}
-
-			keptChunks = append(keptChunks, retryChunks...)
-			keptVectors = append(keptVectors, retryVectors...)
-
-			for range retryChunks {
-				keptModels = append(keptModels, service.cfg.EmbeddingModel)
-			}
-
-			addReuseCatalogVectors(catalogVectors, retryChunks, retryVectors)
-			current.ChunksDropped += safeInt32FromInt(dropped)
-		}
+		refusedEmptyInputs += prepared.refused
+		current.ChunksDropped += prepared.dropped
 
 		writeResult, writeErr := service.writeEmbeddedChunkBatch(
 			ctx,
 			collectionName,
-			keptChunks,
-			keptVectors,
-			keptModels,
-			catalogVectors,
+			prepared.chunks,
+			prepared.vectors,
+			prepared.models,
+			prepared.catalog,
 			collectionReady,
 			columnSet,
 		)
@@ -446,8 +417,9 @@ func (service *Service) insertChunksBatched(
 			embeddingBatchIndex+1,
 		)/float64(totalEmbeddingBatches))*10
 		if writeResult.writtenRows > 0 {
-			current.ChunksReused += safeInt32FromInt(reused)
-			current.ChunksEmbedded += safeInt32FromInt(len(keptChunks) - reused)
+			current.ChunksReused += safeInt32FromInt(embedded.reused)
+			current.ReuseSources = current.ReuseSources.Add(embedded.reuseSources)
+			current.ChunksEmbedded += safeInt32FromInt(len(prepared.chunks) - embedded.reused)
 		}
 
 		if progress != nil {
@@ -456,13 +428,24 @@ func (service *Service) insertChunksBatched(
 	}
 
 	logEmbedRunExceptions(ctx, collectionName, current.ChunksDropped, refusedEmptyInputs)
+	logChunksWritten(ctx, collectionName, totalInsertBatches, current)
+
+	return nil
+}
+
+func logChunksWritten(
+	ctx context.Context,
+	collectionName string,
+	totalInsertBatches int,
+	current Progress,
+) {
 	slog.InfoContext(
 		ctx,
 		"semantic.chunks_written",
 		"collection",
 		collectionName,
 		"embedding_batches",
-		totalEmbeddingBatches,
+		current.EmbeddingBatchesTotal,
 		"insert_batches",
 		totalInsertBatches,
 		"chunks",
@@ -471,9 +454,74 @@ func (service *Service) insertChunksBatched(
 		current.ChunksEmbedded,
 		"reused",
 		current.ChunksReused,
+		"reused_from_catalog",
+		current.ReuseSources.Catalog,
+		"reused_from_main_checkout",
+		current.ReuseSources.MainCheckout,
 	)
+}
 
-	return nil
+type preparedEmbeddedBatch struct {
+	chunks  []model.StoredChunk
+	vectors [][]float32
+	models  []string
+	catalog reuseCatalogVectors
+	refused int32
+	dropped int32
+}
+
+func (service *Service) prepareEmbeddedBatch(
+	ctx context.Context,
+	collectionName string,
+	embeddingBatch []model.StoredChunk,
+	embedded chunkBatchEmbedding,
+	reuse map[string]model.ReuseVector,
+) (preparedEmbeddedBatch, error) {
+	var refused, droppedCount int32
+	keptChunks, keptVectors := filterEmbeddedChunks(embeddingBatch, embedded.vectors)
+	keptModels := embeddedRowModels(embedded)
+	catalogVectors := newlyEmbeddedReuseCatalog(keptChunks, keptVectors, reuse)
+
+	if emptyRefused := collectEmptyRefusedChunks(embeddingBatch, embedded); len(emptyRefused) > 0 {
+		logEmptyContentRefused(ctx, collectionName, emptyRefused)
+		refused = safeInt32FromInt(len(emptyRefused))
+	}
+
+	// A reused chunk never reaches the embedder, so it cannot be refused and
+	// cannot enter this retry queue. The chunks-only constructor therefore
+	// correctly charges every retry input against the token budget.
+	oversized := collectOversizedChunks(embeddingBatch, embedded)
+	if len(oversized) > 0 {
+		retryChunks, retryVectors, dropped, retryErr := EmbedChunksSplittingOversize(
+			ctx,
+			oversized,
+			config.ActiveEmbedTokenLimit(service.cfg),
+			NewChunkPacker(service.cfg.EmbeddingBatchSize, service.cfg.EmbeddingBatchTokenBudget),
+			service.embedBatchWithProgress,
+		)
+		if retryErr != nil {
+			return preparedEmbeddedBatch{}, retryErr
+		}
+
+		keptChunks = append(keptChunks, retryChunks...)
+		keptVectors = append(keptVectors, retryVectors...)
+
+		for range retryChunks {
+			keptModels = append(keptModels, service.cfg.EmbeddingModel)
+		}
+
+		addReuseCatalogVectors(catalogVectors, retryChunks, retryVectors)
+		droppedCount = safeInt32FromInt(dropped)
+	}
+
+	return preparedEmbeddedBatch{
+		chunks:  keptChunks,
+		vectors: keptVectors,
+		models:  keptModels,
+		catalog: catalogVectors,
+		refused: refused,
+		dropped: droppedCount,
+	}, nil
 }
 
 func initialInsertProgress(phase string, totalBatches int) Progress {
@@ -486,6 +534,7 @@ func initialInsertProgress(phase string, totalBatches int) Progress {
 		CollectionRowsWritten:     0,
 		ChunksProcessed:           0,
 		ChunksReused:              0,
+		ReuseSources:              model.ReuseSources{Catalog: 0, MainCheckout: 0},
 		ChunksEmbedded:            0,
 		ChunksDropped:             0,
 	}
@@ -611,6 +660,7 @@ type chunkBatchEmbedding struct {
 	// Each entry contains service.cfg.EmbeddingModel (including an empty string) for an embedded chunk or a reused vector with a known source model, or an empty string for a reused vector when SourceModelKnown is false.
 	embeddingModels []string
 	reused          int
+	reuseSources    model.ReuseSources
 	refusedEmpty    []bool
 }
 
@@ -631,11 +681,14 @@ func (service *Service) embedChunkBatch(
 	missTexts := make([]string, 0, len(chunkBatch))
 
 	missIndexes := make([]int, 0, len(chunkBatch))
+	var reuseSources model.ReuseSources
+
 	for index, chunk := range chunkBatch {
 		embeddingModels[index] = service.cfg.EmbeddingModel
 		if len(reuse) > 0 {
 			if reused, hit := reuse[contentVectorKey(chunk.Content)]; hit {
 				vectors[index] = reused.Vector
+				reuseSources = reuseSources.WithChunk(reused.Origin)
 				if !reused.SourceModelKnown {
 					embeddingModels[index] = ""
 				}
@@ -653,12 +706,13 @@ func (service *Service) embedChunkBatch(
 	// and a caller that never inserts still avoided the embed. It is the same
 	// boundary metrics.EmbedBatchDone counts a batch at, so the two counters
 	// together report what a batch cost and what it skipped.
-	metrics.ChunksReused(reused)
+	metrics.ChunksReusedBySource(reused, reuseSources.Catalog, reuseSources.MainCheckout)
 	if len(missTexts) == 0 {
 		return chunkBatchEmbedding{
 			vectors:         vectors,
 			embeddingModels: embeddingModels,
 			reused:          reused,
+			reuseSources:    reuseSources,
 			refusedEmpty:    refusedEmpty,
 		}, nil
 	}
@@ -691,6 +745,7 @@ func (service *Service) embedChunkBatch(
 		vectors:         vectors,
 		embeddingModels: embeddingModels,
 		reused:          reused,
+		reuseSources:    reuseSources,
 		refusedEmpty:    refusedEmpty,
 	}, nil
 }

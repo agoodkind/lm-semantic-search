@@ -152,6 +152,7 @@ func (service *Service) loadCatalogReuse(
 				if embeddingModelsCompatible(entry.embeddingModel, service.cfg.EmbeddingModel) {
 					reuse[contentVectorKey(content)] = model.ReuseVector{
 						Vector:           entry.vector,
+						Origin:           model.ReuseOriginCatalog,
 						SourceModelKnown: entry.embeddingModel != "",
 					}
 					break
@@ -1005,6 +1006,7 @@ func (service *Service) readReuseVectorBatch(
 
 		batchReuse[contentVectorKey(content)] = model.ReuseVector{
 			Vector:           vector,
+			Origin:           model.ReuseOriginOther,
 			SourceModelKnown: embeddingModel != "",
 		}
 	}

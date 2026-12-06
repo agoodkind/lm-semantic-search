@@ -62,6 +62,7 @@ type Progress struct {
 	CollectionRowsWritten   int32
 	ChunksProcessed         int32
 	ChunksReused            int32
+	ReuseSources            model.ReuseSources
 	ChunksEmbedded          int32
 	ChunksDropped           int32
 }

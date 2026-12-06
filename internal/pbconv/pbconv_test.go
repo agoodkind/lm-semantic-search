@@ -225,6 +225,7 @@ func TestToProgressPreservesExplicitChunkCounters(t *testing.T) {
 		ChunksGenerated: 7,
 		ChunksReused:    3,
 		ChunksDropped:   4,
+		ReuseSources:    model.ReuseSources{Catalog: 1, MainCheckout: 1},
 	})
 
 	if got := progress.GetChunksEmbedded(); got != 2 {
@@ -241,6 +242,10 @@ func TestToProgressPreservesExplicitChunkCounters(t *testing.T) {
 
 	if got := progress.GetChunksReused(); got != 3 {
 		t.Fatalf("ChunksReused = %d, want 3", got)
+	}
+
+	if got := progress.GetChunksReusedFromOther(); got != 1 {
+		t.Fatalf("ChunksReusedFromOther = %d, want 1", got)
 	}
 
 	if got := progress.GetChunksDropped(); got != 4 {

@@ -126,13 +126,18 @@ type metricDefinition struct {
 	unit string
 }
 
+const unitChunks = "chunks"
+
 var metricDefinitions = map[string]metricDefinition{
 	"embed_batches_total":                           {kind: metricKindCounter, unit: "batches"},
 	"embed_batches_failed":                          {kind: metricKindCounter, unit: "batches"},
 	"embed_vectors_total":                           {kind: metricKindCounter, unit: "vectors"},
 	"embed_latency_ms_sum":                          {kind: metricKindCounter, unit: "ms"},
 	"embed_inflight":                                {kind: metricKindGauge, unit: "batches"},
-	"embed_chunks_reused_total":                     {kind: metricKindCounter, unit: "chunks"},
+	"embed_chunks_reused_from_catalog_total":        {kind: metricKindCounter, unit: unitChunks},
+	"embed_chunks_reused_from_main_checkout_total":  {kind: metricKindCounter, unit: unitChunks},
+	"embed_chunks_reused_from_other_total":          {kind: metricKindCounter, unit: unitChunks},
+	"embed_chunks_reused_total":                     {kind: metricKindCounter, unit: unitChunks},
 	"embed_inputs_refused_empty":                    {kind: metricKindCounter, unit: "inputs"},
 	"converge_upsert_total":                         {kind: metricKindCounter, unit: "paths"},
 	"converge_remove_total":                         {kind: metricKindCounter, unit: "paths"},
@@ -1065,9 +1070,9 @@ func journalMetricUnit(name string) string {
 		"jobs_cancelled":          "jobs",
 		"files_processed":         "files",
 		"files_embedded":          "files",
-		"chunks_processed":        "chunks",
-		"chunks_reused":           "chunks",
-		"chunks_embedded":         "chunks",
+		"chunks_processed":        unitChunks,
+		"chunks_reused":           unitChunks,
+		"chunks_embedded":         unitChunks,
 		"embedding_batches":       "batches",
 		"collection_rows_written": "rows",
 		"job_failures":            "jobs",

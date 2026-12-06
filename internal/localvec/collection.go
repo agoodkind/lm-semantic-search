@@ -82,6 +82,7 @@ func (stored *collection) reuseVectorsForKeys(
 
 		reuse[key] = model.ReuseVector{
 			Vector:           append([]float32(nil), stored.rows[rowIndex].Vector...),
+			Origin:           model.ReuseOriginOther,
 			SourceModelKnown: false,
 		}
 	}

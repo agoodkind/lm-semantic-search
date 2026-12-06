@@ -190,6 +190,10 @@ type Progress struct {
 	CollectionRowsWritten     int32     `json:"collection_rows_written"`
 	LastEventAt               time.Time `json:"last_event_at"`
 	HeartbeatAt               time.Time `json:"heartbeat_at"`
+
+	// ReuseSources attributes reused chunks to the catalog or main checkout.
+	ReuseSources ReuseSources `json:"reuse_sources,omitzero"`
+
 	// ModelDownload contains progress while a queued job waits for model files.
 	// The field is nil otherwise.
 	ModelDownload *DownloadProgress `json:"model_download,omitempty"`

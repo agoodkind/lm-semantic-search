@@ -65,6 +65,17 @@ without a compatible match.
   not derive a starting commit from HEAD. The recorded source is a reuse choice
   and does not identify the checkout that created the worktree.
 
+## Reuse counts
+
+`lms job get JOB_ID` reports how many reused chunks came from the shared
+Milvus catalog, the main checkout, or other sources when the run used either
+of the first two sources. The job's total still counts all reused chunks.
+The daemon counts the lookup that supplied each vector, even when another
+lookup could have supplied the same vector.
+
+`lms status --once` reports the reuse counts since the daemon started.
+The activity rows report the counts so far for each active job.
+
 ## Milvus embedding lookup
 
 Each step passes only chunks that still need an embedding to the next step.

@@ -55,6 +55,7 @@ func newQueuedJob(
 			ChunksTotal:               0,
 			ChunksProcessed:           0,
 			ChunksReused:              0,
+			ReuseSources:              model.ReuseSources{Catalog: 0, MainCheckout: 0},
 			ChunksEmbedded:            0,
 			ChunksGenerated:           0,
 			ChunksDropped:             0,

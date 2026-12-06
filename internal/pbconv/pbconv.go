@@ -324,6 +324,10 @@ func ToProgress(p model.Progress) *pb.Progress {
 		HeartbeatAt:               ts(p.HeartbeatAt),
 		Breakdown:                 BreakdownProto(p),
 		ModelDownload:             modelDownloadProgressToProto(p.ModelDownload),
+
+		ChunksReusedFromCatalog:      p.ReuseSources.Catalog,
+		ChunksReusedFromMainCheckout: p.ReuseSources.MainCheckout,
+		ChunksReusedFromOther:        p.ChunksReused - p.ReuseSources.Catalog - p.ReuseSources.MainCheckout,
 	}
 }
 

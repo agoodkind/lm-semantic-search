@@ -21,6 +21,7 @@ type jobSourceReuse struct {
 	jobID      string
 	sourcePath string
 	collection string
+	origin     model.ReuseOrigin
 	disabled   atomic.Bool
 }
 
@@ -117,7 +118,12 @@ func (manager *Manager) jobContentReusePlan(
 
 	plan := jobContentReusePlan{lookup: contentReuseLookupListedCollections, sources: nil}
 	if recorded.unavailable == view.WorktreeReuseAvailable {
-		plan.sources = append(plan.sources, sourceReuseForJob(job.ID, recorded))
+		origin := model.ReuseOriginOther
+		if recorded.sourceCollection == main.sourceCollection {
+			origin = model.ReuseOriginMainCheckout
+		}
+
+		plan.sources = append(plan.sources, sourceReuseForJob(job.ID, recorded, origin))
 		slog.InfoContext(
 			ctx,
 			"job reuses vectors from the recorded source",
@@ -148,7 +154,10 @@ func (manager *Manager) jobContentReusePlan(
 	}
 
 	if main.sourceCollection != "" && main.sourceCollection != recorded.sourceCollection {
-		plan.sources = append(plan.sources, sourceReuseForJob(job.ID, main))
+		plan.sources = append(
+			plan.sources,
+			sourceReuseForJob(job.ID, main, model.ReuseOriginMainCheckout),
+		)
 		slog.DebugContext(
 			ctx,
 			"job can reuse vectors from the main checkout",
@@ -183,11 +192,16 @@ func (manager *Manager) selectMainReuseSourceLocked(
 	)
 }
 
-func sourceReuseForJob(jobID string, selection worktreeReuseSelection) *jobSourceReuse {
+func sourceReuseForJob(
+	jobID string,
+	selection worktreeReuseSelection,
+	origin model.ReuseOrigin,
+) *jobSourceReuse {
 	return &jobSourceReuse{
 		jobID:      jobID,
 		sourcePath: selection.sourcePath,
 		collection: selection.sourceCollection,
+		origin:     origin,
 		disabled:   atomic.Bool{},
 	}
 }

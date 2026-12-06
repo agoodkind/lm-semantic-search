@@ -1067,6 +1067,14 @@ func TestBoundedContentReuseReadsCatalogAndTarget(t *testing.T) {
 		t.Fatalf("want vectors from the catalog and target, got %d matches", len(reuse))
 	}
 
+	if got := reuse[contentVectorKey(catalogContent)].Origin; got != model.ReuseOriginCatalog {
+		t.Fatalf("catalog vector source = %v, want shared catalog", got)
+	}
+
+	if got := reuse[contentVectorKey(targetContent)].Origin; got != model.ReuseOriginOther {
+		t.Fatalf("target vector source = %v, want other", got)
+	}
+
 	catalog := reuseCatalogCollectionName(service.cfg, reuseLookupTestDimension)
 
 	requests, _ := server.snapshot()
