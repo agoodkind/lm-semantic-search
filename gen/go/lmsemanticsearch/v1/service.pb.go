@@ -759,6 +759,7 @@ type Progress struct {
 	ModelDownload                *ModelDownloadProgress `protobuf:"bytes,19,opt,name=model_download,json=modelDownload,proto3" json:"model_download,omitempty"`
 	ChunksReusedFromCatalog      int32                  `protobuf:"varint,20,opt,name=chunks_reused_from_catalog,json=chunksReusedFromCatalog,proto3" json:"chunks_reused_from_catalog,omitempty"`
 	ChunksReusedFromMainCheckout int32                  `protobuf:"varint,21,opt,name=chunks_reused_from_main_checkout,json=chunksReusedFromMainCheckout,proto3" json:"chunks_reused_from_main_checkout,omitempty"`
+	ChunksReusedFromOther        int32                  `protobuf:"varint,22,opt,name=chunks_reused_from_other,json=chunksReusedFromOther,proto3" json:"chunks_reused_from_other,omitempty"`
 	unknownFields                protoimpl.UnknownFields
 	sizeCache                    protoimpl.SizeCache
 }
@@ -936,6 +937,13 @@ func (x *Progress) GetChunksReusedFromCatalog() int32 {
 func (x *Progress) GetChunksReusedFromMainCheckout() int32 {
 	if x != nil {
 		return x.ChunksReusedFromMainCheckout
+	}
+	return 0
+}
+
+func (x *Progress) GetChunksReusedFromOther() int32 {
+	if x != nil {
+		return x.ChunksReusedFromOther
 	}
 	return 0
 }
@@ -4587,7 +4595,7 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\x12idle_after_seconds\x18\x03 \x01(\x05H\x02R\x10idleAfterSeconds\x88\x01\x01B\v\n" +
 	"\t_priorityB\b\n" +
 	"\x06_quietB\x15\n" +
-	"\x13_idle_after_seconds\"\x95\b\n" +
+	"\x13_idle_after_seconds\"\xce\b\n" +
 	"\bProgress\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12#\n" +
 	"\rphase_percent\x18\x02 \x01(\x01R\fphasePercent\x12'\n" +
@@ -4611,7 +4619,8 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\x0echunks_dropped\x18\x12 \x01(\x05R\rchunksDropped\x12Q\n" +
 	"\x0emodel_download\x18\x13 \x01(\v2*.lmsemanticsearch.v1.ModelDownloadProgressR\rmodelDownload\x12;\n" +
 	"\x1achunks_reused_from_catalog\x18\x14 \x01(\x05R\x17chunksReusedFromCatalog\x12F\n" +
-	" chunks_reused_from_main_checkout\x18\x15 \x01(\x05R\x1cchunksReusedFromMainCheckout\"X\n" +
+	" chunks_reused_from_main_checkout\x18\x15 \x01(\x05R\x1cchunksReusedFromMainCheckout\x127\n" +
+	"\x18chunks_reused_from_other\x18\x16 \x01(\x05R\x15chunksReusedFromOther\"X\n" +
 	"\n" +
 	"OutcomeRow\x124\n" +
 	"\x04kind\x18\x01 \x01(\x0e2 .lmsemanticsearch.v1.OutcomeKindR\x04kind\x12\x14\n" +

@@ -800,7 +800,7 @@ func processReuseMetrics(counts metrics.ReuseTotals) []*pb.Metric {
 func withJobReuseMetrics(row *pb.ActivityRow, progress *pb.Progress) *pb.ActivityRow {
 	catalog := int64(progress.GetChunksReusedFromCatalog())
 	mainCheckout := int64(progress.GetChunksReusedFromMainCheckout())
-	other := int64(progress.GetChunksReused()) - catalog - mainCheckout
+	other := int64(progress.GetChunksReusedFromOther())
 	row.Metrics = append(
 		row.Metrics,
 		intMetric(statusGroupActivity, "chunks_reused_from_catalog", catalog, unitChunks),

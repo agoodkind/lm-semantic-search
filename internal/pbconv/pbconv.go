@@ -327,6 +327,7 @@ func ToProgress(p model.Progress) *pb.Progress {
 
 		ChunksReusedFromCatalog:      p.ReuseSources.Catalog,
 		ChunksReusedFromMainCheckout: p.ReuseSources.MainCheckout,
+		ChunksReusedFromOther:        p.ChunksReused - p.ReuseSources.Catalog - p.ReuseSources.MainCheckout,
 	}
 }
 

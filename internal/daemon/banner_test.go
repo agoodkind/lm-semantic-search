@@ -155,16 +155,16 @@ func TestRenderGetJobNoEchoWhenDegraded(t *testing.T) {
 	}
 
 	degraded := render.GetJob(resolveJobEntry(*job, true, ""), true)
-	if strings.Contains(degraded, "Error:") {
+	if strings.Contains(degraded, "error=") {
 		t.Fatalf("degraded job view echoed the banner cause:\n%s", degraded)
 	}
 
-	if !strings.Contains(degraded, "State: failed, retryable") {
+	if !strings.Contains(degraded, "state=failed, retryable") {
 		t.Fatalf("degraded job view missing retryable state:\n%s", degraded)
 	}
 
 	healthy := render.GetJob(resolveJobEntry(*job, false, ""), true)
-	if !strings.Contains(healthy, "Error:") {
+	if !strings.Contains(healthy, "error=") {
 		t.Fatalf("non-degraded job view should keep the error line:\n%s", healthy)
 	}
 }
