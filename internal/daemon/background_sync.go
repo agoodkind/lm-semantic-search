@@ -76,21 +76,6 @@ func NewBackgroundSync(cfg config.Config, manager *Manager) *BackgroundSync {
 	}
 }
 
-func (syncer *BackgroundSync) startLoop(
-	ctx context.Context,
-	name string,
-	loop func(context.Context),
-) {
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				slog.ErrorContext(ctx, "background sync loop panic", "loop", name, "err", recovered)
-			}
-		}()
-		loop(ctx)
-	}()
-}
-
 // AddCodebase forwards a newly registered codebase to the underlying watcher so
 // its file events are tracked.
 func (syncer *BackgroundSync) AddCodebase(ctx context.Context, codebase model.Codebase) {
@@ -145,6 +130,21 @@ func (syncer *BackgroundSync) IndexStopped(_ context.Context, codebaseID string)
 	syncer.deferredWatcherMu.Lock()
 	defer syncer.deferredWatcherMu.Unlock()
 	delete(syncer.deferredWatcherPaths, codebaseID)
+}
+
+func (syncer *BackgroundSync) startLoop(
+	ctx context.Context,
+	name string,
+	loop func(context.Context),
+) {
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.ErrorContext(ctx, "background sync loop panic", "loop", name, "err", recovered)
+			}
+		}()
+		loop(ctx)
+	}()
 }
 
 func (syncer *BackgroundSync) runPeriodicSync(ctx context.Context) {
