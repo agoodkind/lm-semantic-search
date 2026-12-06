@@ -98,11 +98,24 @@ type deltaState struct {
 // chunkCounters accumulates the reuse-vs-embed split across one run's per-file
 // reindex calls.
 type chunkCounters struct {
-	processed          int32
-	reused             int32
-	embedded           int32
-	dropped            int32
+	reuseCounters
+
+	processed int32
+	reused    int32
+	embedded  int32
+	dropped   int32
+}
+
+type reuseCounters struct {
 	reuseVectorsLoaded int32
+	reuseSources       model.ReuseSources
+}
+
+func initialReuseCounters() reuseCounters {
+	return reuseCounters{
+		reuseVectorsLoaded: 0,
+		reuseSources:       model.ReuseSources{Catalog: 0, MainCheckout: 0},
+	}
 }
 
 // applyReindexForState runs one per-file delta against the live collection, or
@@ -137,17 +150,24 @@ func (manager *Manager) applyReindexForState(
 	// split is added on top, and the post-call fold below makes the total exact.
 	accProcessed, accReused, accEmbedded, accDropped, _ := state.chunkSplit()
 	var fileProcessed, fileReused, fileEmbedded, fileDropped int32
+	var previousSources, fileSources model.ReuseSources
+	if state.chunkCounts != nil {
+		previousSources = state.chunkCounts.reuseSources
+	}
+
 	progressFn := manager.trackJobWrites(
 		job.ID,
 		func(progress semantic.Progress) {
 			fileProcessed = progress.ChunksProcessed
 			fileReused = progress.ChunksReused
+			fileSources = progress.ReuseSources
 			fileEmbedded = progress.ChunksEmbedded
 			fileDropped = progress.ChunksDropped
 			manager.updateJobChunkProgress(
 				job.ID,
 				accProcessed+fileProcessed,
 				accReused+fileReused,
+				previousSources.Add(fileSources),
 				accEmbedded+fileEmbedded,
 				accDropped+fileDropped,
 				progress.EmbeddingBatchesTotal,
@@ -191,6 +211,7 @@ func (manager *Manager) applyReindexForState(
 
 		state.chunkCounts.processed += fileProcessed
 		state.chunkCounts.reused += fileReused
+		state.chunkCounts.reuseSources = previousSources.Add(fileSources)
 		state.chunkCounts.embedded += fileEmbedded
 		state.chunkCounts.dropped += fileDropped
 	}
@@ -451,11 +472,11 @@ func (manager *Manager) runDeltaSync(
 		staging:          false,
 		reuse:            nil,
 		chunkCounts: &chunkCounters{
-			processed:          0,
-			reused:             0,
-			embedded:           0,
-			dropped:            0,
-			reuseVectorsLoaded: 0,
+			processed:     0,
+			reused:        0,
+			embedded:      0,
+			dropped:       0,
+			reuseCounters: initialReuseCounters(),
 		},
 		seededReuse:           0,
 		admission:             manager.admissionForJob(job),
@@ -607,11 +628,11 @@ func (manager *Manager) runBootstrap(
 		staging:          true,
 		reuse:            nil,
 		chunkCounts: &chunkCounters{
-			processed:          0,
-			reused:             0,
-			embedded:           0,
-			dropped:            0,
-			reuseVectorsLoaded: 0,
+			processed:     0,
+			reused:        0,
+			embedded:      0,
+			dropped:       0,
+			reuseCounters: initialReuseCounters(),
 		},
 		seededReuse: 0,
 		admission:   manager.admissionForJob(job),

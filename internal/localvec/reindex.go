@@ -15,10 +15,11 @@ import (
 const localEmbeddingPhase = "Generating embeddings and writing local vectors..."
 
 type rowEmbedding struct {
-	rows    []row
-	reused  int
-	dropped int
-	batches int
+	rows         []row
+	reused       int
+	reuseSources model.ReuseSources
+	dropped      int
+	batches      int
 }
 
 // Reindex applies changed chunks and removals to a live collection.
@@ -48,16 +49,16 @@ func (store *Store) Reindex(
 
 	embedded, err := store.embedRows(ctx, addedOrModifiedChunks, reuse)
 	if err != nil {
-		emitProgress(progress, 0, 0, 0, embedded.batches)
+		emitProgress(progress, emptyRowEmbedding(embedded.batches))
 		return err
 	}
 
 	if err := stored.mutate(removal, embedded.rows, true); err != nil {
-		emitProgress(progress, 0, 0, 0, embedded.batches)
+		emitProgress(progress, emptyRowEmbedding(embedded.batches))
 		return err
 	}
 
-	emitProgress(progress, len(embedded.rows), embedded.reused, embedded.dropped, embedded.batches)
+	emitProgress(progress, embedded)
 
 	return nil
 }
@@ -83,16 +84,16 @@ func (store *Store) StageReindex(
 
 	embedded, err := store.embedRows(ctx, chunks, reuse)
 	if err != nil {
-		emitProgress(progress, 0, 0, 0, embedded.batches)
+		emitProgress(progress, emptyRowEmbedding(embedded.batches))
 		return err
 	}
 
 	if err := stored.mutate(removal, embedded.rows, false); err != nil {
-		emitProgress(progress, 0, 0, 0, embedded.batches)
+		emitProgress(progress, emptyRowEmbedding(embedded.batches))
 		return err
 	}
 
-	emitProgress(progress, len(embedded.rows), embedded.reused, embedded.dropped, embedded.batches)
+	emitProgress(progress, embedded)
 
 	return nil
 }
@@ -257,7 +258,7 @@ func (store *Store) embedRows(
 	chunks []model.StoredChunk,
 	reuse map[string]model.ReuseVector,
 ) (rowEmbedding, error) {
-	result := rowEmbedding{rows: nil, reused: 0, dropped: 0, batches: 0}
+	result := emptyRowEmbedding(0)
 	if len(chunks) == 0 {
 		return result, nil
 	}
@@ -267,47 +268,13 @@ func (store *Store) embedRows(
 		return result, err
 	}
 
-	// Pre-split oversized chunks at the active model's real input limit before the
-	// embedder sees them. The offline ONNX tokenizer would otherwise truncate an
-	// oversized input to its 2048/512-token maximum and silently lose the rest, so
-	// the byte budget is derived from the preset limit, not the 4096
-	// OpenAI-compatible limit.
-	byteBudget := config.EmbedChunkByteBudgetForLimit(
-		store.cfg.EmbeddingMaxTokens,
-		config.ActiveEmbedTokenLimit(store.cfg),
-	)
-	splitChunks, splitCount := semantic.SplitChunksToByteBudget(chunks, byteBudget)
-	if splitCount > 0 {
-		slog.InfoContext(
-			ctx,
-			"localvec.split_over_token_budget",
-			"byte_budget",
-			byteBudget,
-			"chunks_split",
-			splitCount,
-			"expanded_from",
-			len(chunks),
-			"expanded_to",
-			len(splitChunks),
-		)
-	}
+	splitChunks := store.splitLocalChunks(ctx, chunks)
 
 	result.rows = make([]row, 0, len(splitChunks))
 
-	missChunks := make([]model.StoredChunk, 0, len(splitChunks))
-	for _, chunk := range splitChunks {
-		if reusedVector, found := reuse[semantic.ContentVectorKey(chunk.Content)]; found {
-			stored, rowErr := newRow(chunk, append([]float32(nil), reusedVector.Vector...))
-			if rowErr != nil {
-				return result, rowErr
-			}
-
-			result.rows = append(result.rows, stored)
-			result.reused++
-			continue
-		}
-
-		missChunks = append(missChunks, chunk)
+	missChunks, reuseErr := reuseLocalRows(&result, splitChunks, reuse)
+	if reuseErr != nil {
+		return result, reuseErr
 	}
 
 	// Counted here as well as reported through progress, so the process counter
@@ -383,14 +350,79 @@ func (store *Store) embedRows(
 	return result, nil
 }
 
+func (store *Store) splitLocalChunks(
+	ctx context.Context,
+	chunks []model.StoredChunk,
+) []model.StoredChunk {
+	// Pre-split oversized chunks at the active model's real input limit before the
+	// embedder sees them. The offline ONNX tokenizer would otherwise truncate an
+	// oversized input to its 2048/512-token maximum and silently lose the rest, so
+	// the byte budget is derived from the preset limit, not the 4096
+	// OpenAI-compatible limit.
+	byteBudget := config.EmbedChunkByteBudgetForLimit(
+		store.cfg.EmbeddingMaxTokens,
+		config.ActiveEmbedTokenLimit(store.cfg),
+	)
+	splitChunks, splitCount := semantic.SplitChunksToByteBudget(chunks, byteBudget)
+	if splitCount > 0 {
+		slog.InfoContext(
+			ctx,
+			"localvec.split_over_token_budget",
+			"byte_budget",
+			byteBudget,
+			"chunks_split",
+			splitCount,
+			"expanded_from",
+			len(chunks),
+			"expanded_to",
+			len(splitChunks),
+		)
+	}
+
+	return splitChunks
+}
+
+func emptyRowEmbedding(batches int) rowEmbedding {
+	return rowEmbedding{
+		rows:         nil,
+		reused:       0,
+		reuseSources: model.ReuseSources{Catalog: 0, MainCheckout: 0},
+		dropped:      0,
+		batches:      batches,
+	}
+}
+
+func reuseLocalRows(
+	result *rowEmbedding,
+	chunks []model.StoredChunk,
+	reuse map[string]model.ReuseVector,
+) ([]model.StoredChunk, error) {
+	missChunks := make([]model.StoredChunk, 0, len(chunks))
+	for _, chunk := range chunks {
+		if reusedVector, found := reuse[semantic.ContentVectorKey(chunk.Content)]; found {
+			stored, rowErr := newRow(chunk, append([]float32(nil), reusedVector.Vector...))
+			if rowErr != nil {
+				return nil, rowErr
+			}
+
+			result.rows = append(result.rows, stored)
+			result.reused++
+			result.reuseSources = result.reuseSources.WithChunk(reusedVector.Origin)
+			continue
+		}
+
+		missChunks = append(missChunks, chunk)
+	}
+
+	return missChunks, nil
+}
+
 func emitProgress(
 	progress func(semantic.Progress),
-	rowCount int,
-	reused int,
-	dropped int,
-	batches int,
+	result rowEmbedding,
 ) {
-	if progress == nil || rowCount == 0 && dropped == 0 && batches == 0 {
+	rowCount := len(result.rows)
+	if progress == nil || rowCount == 0 && result.dropped == 0 && result.batches == 0 {
 		return
 	}
 
@@ -398,13 +430,14 @@ func emitProgress(
 	progress(semantic.Progress{
 		Phase:                     localEmbeddingPhase,
 		OverallPercent:            100,
-		EmbeddingBatchesTotal:     safeInt32(batches),
-		EmbeddingBatchesCompleted: safeInt32(batches),
-		EmbeddingCallsCompleted:   safeInt32(batches),
+		EmbeddingBatchesTotal:     safeInt32(result.batches),
+		EmbeddingBatchesCompleted: safeInt32(result.batches),
+		EmbeddingCallsCompleted:   safeInt32(result.batches),
 		CollectionRowsWritten:     rows,
 		ChunksProcessed:           rows,
-		ChunksReused:              safeInt32(reused),
-		ChunksEmbedded:            safeInt32(rowCount - reused),
-		ChunksDropped:             safeInt32(dropped),
+		ChunksReused:              safeInt32(result.reused),
+		ReuseSources:              result.reuseSources,
+		ChunksEmbedded:            safeInt32(rowCount - result.reused),
+		ChunksDropped:             safeInt32(result.dropped),
 	})
 }

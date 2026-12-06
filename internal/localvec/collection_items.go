@@ -95,6 +95,7 @@ func (store *Store) LoadCollectionItemBatch(
 
 		state.Reuse[contentKey] = model.ReuseVector{
 			Vector:           append([]float32(nil), candidate.Vector...),
+			Origin:           model.ReuseOriginOther,
 			SourceModelKnown: false,
 		}
 		itemRows, found := state.Rows[itemID]

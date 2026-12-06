@@ -190,6 +190,7 @@ func (store *Store) loadReuseWhere(
 
 		reuse[key] = model.ReuseVector{
 			Vector:           append([]float32(nil), candidate.Vector...),
+			Origin:           model.ReuseOriginOther,
 			SourceModelKnown: false,
 		}
 	}

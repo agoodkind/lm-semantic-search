@@ -295,6 +295,7 @@ func (manager *Manager) updateJobChunkProgress(
 	jobID string,
 	processed int32,
 	reused int32,
+	reuseSources model.ReuseSources,
 	embedded int32,
 	dropped int32,
 	batchesTotal int32,
@@ -327,6 +328,7 @@ func (manager *Manager) updateJobChunkProgress(
 	job.UpdatedAt = now
 	job.Progress.ChunksProcessed = processed
 	job.Progress.ChunksReused = reused
+	job.Progress.ReuseSources = reuseSources
 	job.Progress.ChunksEmbedded = embedded
 	job.Progress.ChunksGenerated = embedded
 	job.Progress.ChunksDropped = dropped

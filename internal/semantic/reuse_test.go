@@ -138,10 +138,18 @@ func TestEmbedChunkBatchReusesByContentAndEmbedsOnlyMisses(t *testing.T) {
 		{Content: "fresh-B"},
 		{Content: "reused-C"},
 	}
-	reuse := knownModelReuse(map[string][]float32{
-		contentVectorKey("reused-A"): {7, 7},
-		contentVectorKey("reused-C"): {9, 9},
-	})
+	reuse := map[string]model.ReuseVector{
+		contentVectorKey("reused-A"): {
+			Vector:           []float32{7, 7},
+			SourceModelKnown: true,
+			Origin:           model.ReuseOriginCatalog,
+		},
+		contentVectorKey("reused-C"): {
+			Vector:           []float32{9, 9},
+			SourceModelKnown: true,
+			Origin:           model.ReuseOriginMainCheckout,
+		},
+	}
 
 	embedded, err := service.embedChunkBatch(context.Background(), chunks, reuse)
 	vectors, reused := embedded.vectors, embedded.reused
@@ -155,6 +163,10 @@ func TestEmbedChunkBatchReusesByContentAndEmbedsOnlyMisses(t *testing.T) {
 
 	if reused != 2 {
 		t.Fatalf("reused = %d, want 2 (reused-A and reused-C)", reused)
+	}
+
+	if want := (model.ReuseSources{Catalog: 1, MainCheckout: 1}); embedded.reuseSources != want {
+		t.Fatalf("reuse sources = %+v, want %+v", embedded.reuseSources, want)
 	}
 
 	if !slices.Equal(vectors[0], []float32{7, 7}) {

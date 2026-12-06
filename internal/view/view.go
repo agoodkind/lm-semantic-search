@@ -454,6 +454,8 @@ type ProgressSurface struct {
 	// for an active run, so a single large item shows a bounded denominator while
 	// it embeds. Empty for a terminal entry or before any batch.
 	BatchLine string
+	// ReuseLine reports the counted sources for reused chunks.
+	ReuseLine string
 }
 
 // TimingView is the resolved timing block for a job.

@@ -158,6 +158,17 @@ func resolveProgressSurface(job model.Job) view.ProgressSurface {
 		) + " of " + formatCount(progress.EmbeddingBatchesTotal)
 	}
 
+	reuseLine := ""
+	counts := progress.ReuseSources
+	if counts.Catalog > 0 || counts.MainCheckout > 0 {
+		reuseLine = fmt.Sprintf(
+			"Reused chunks by source: %s shared catalog · %s main checkout · %s other",
+			formatCount(counts.Catalog),
+			formatCount(counts.MainCheckout),
+			formatCount(progress.ChunksReused-counts.Catalog-counts.MainCheckout),
+		)
+	}
+
 	return view.ProgressSurface{
 		Heading:           progressHeading(job),
 		Breakdown:         resolveOutcomeBreakdown(progress),
@@ -165,6 +176,7 @@ func resolveProgressSurface(job model.Job) view.ProgressSurface {
 		PercentLabel:      percentLabel,
 		PercentScopeLabel: percentScopeLabel,
 		BatchLine:         batchLine,
+		ReuseLine:         reuseLine,
 	}
 }
 

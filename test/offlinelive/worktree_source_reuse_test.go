@@ -3,6 +3,7 @@
 package offlinelive
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +137,9 @@ func TestWorktreeReusesDeclaredSourceAndEmbedsOnlyMissingChunks(t *testing.T) {
 	if reused := targetRun.GetProgress().GetChunksReused(); reused != sourceChunks {
 		t.Fatalf("The target build reused %d chunks instead of %d.", reused, sourceChunks)
 	}
+	if reused := targetRun.GetProgress().GetChunksReusedFromMainCheckout(); reused != sourceChunks {
+		t.Fatalf("The target build reports %d chunks from the recorded main checkout, want %d.", reused, sourceChunks)
+	}
 	wantEmbedded := 2 * extraFileChunks
 	if embedded := targetRun.GetProgress().GetChunksEmbedded(); embedded != wantEmbedded {
 		t.Fatalf("The target build embedded %d chunks instead of %d.", embedded, wantEmbedded)
@@ -229,8 +233,20 @@ func TestWorktreeWithoutDeclaredSourceReusesMainCheckout(t *testing.T) {
 	targetRun := harness.waitForJob(harness.startIndexAt(target))
 	requireCompleted(t, targetRun)
 	requireReusedWithoutEmbedding(t, targetRun)
-	if reused := targetRun.GetProgress().GetChunksReused(); reused != sourceRun.GetProgress().GetChunksEmbedded() {
-		t.Fatalf("The worktree reused %d chunks, want %d from the main checkout.", reused, sourceRun.GetProgress().GetChunksEmbedded())
+	progress := targetRun.GetProgress()
+	if got, want := progress.GetChunksReusedFromMainCheckout(), sourceRun.GetProgress().GetChunksEmbedded(); got != want {
+		t.Fatalf("The job reports %d chunks reused from the main checkout, want %d.", got, want)
+	}
+	if got := progress.GetChunksReusedFromCatalog(); got != 0 {
+		t.Fatalf("The offline job reports %d chunks reused from the Milvus catalog, want 0.", got)
+	}
+	details, err := harness.client.GetJob(correlatedContext(), &pb.GetJobRequest{JobId: targetRun.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLine := fmt.Sprintf("Reused chunks by source: 0 shared catalog · %d main checkout · 0 other", progress.GetChunksReused())
+	if !strings.Contains(details.GetDisplayText(), wantLine) {
+		t.Fatalf("Job text does not contain %q: %s", wantLine, details.GetDisplayText())
 	}
 	if strings.Contains(harness.indexStatusAt(target).GetDisplayText(), "worktree_reuse_unavailable_reason=") {
 		t.Fatalf("The status must omit the reuse reason field from status text %s.", harness.indexStatusAt(target).GetDisplayText())

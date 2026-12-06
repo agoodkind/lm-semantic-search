@@ -756,9 +756,11 @@ type Progress struct {
 	ChunksDropped int32 `protobuf:"varint,18,opt,name=chunks_dropped,json=chunksDropped,proto3" json:"chunks_dropped,omitempty"`
 	// The server sets model_download while a queued job waits for embedding
 	// model files.
-	ModelDownload *ModelDownloadProgress `protobuf:"bytes,19,opt,name=model_download,json=modelDownload,proto3" json:"model_download,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ModelDownload                *ModelDownloadProgress `protobuf:"bytes,19,opt,name=model_download,json=modelDownload,proto3" json:"model_download,omitempty"`
+	ChunksReusedFromCatalog      int32                  `protobuf:"varint,20,opt,name=chunks_reused_from_catalog,json=chunksReusedFromCatalog,proto3" json:"chunks_reused_from_catalog,omitempty"`
+	ChunksReusedFromMainCheckout int32                  `protobuf:"varint,21,opt,name=chunks_reused_from_main_checkout,json=chunksReusedFromMainCheckout,proto3" json:"chunks_reused_from_main_checkout,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *Progress) Reset() {
@@ -922,6 +924,20 @@ func (x *Progress) GetModelDownload() *ModelDownloadProgress {
 		return x.ModelDownload
 	}
 	return nil
+}
+
+func (x *Progress) GetChunksReusedFromCatalog() int32 {
+	if x != nil {
+		return x.ChunksReusedFromCatalog
+	}
+	return 0
+}
+
+func (x *Progress) GetChunksReusedFromMainCheckout() int32 {
+	if x != nil {
+		return x.ChunksReusedFromMainCheckout
+	}
+	return 0
 }
 
 // OutcomeRow is one child line in an outcome tree: a semantic kind and a count.
@@ -4571,7 +4587,7 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\x12idle_after_seconds\x18\x03 \x01(\x05H\x02R\x10idleAfterSeconds\x88\x01\x01B\v\n" +
 	"\t_priorityB\b\n" +
 	"\x06_quietB\x15\n" +
-	"\x13_idle_after_seconds\"\x90\a\n" +
+	"\x13_idle_after_seconds\"\x95\b\n" +
 	"\bProgress\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12#\n" +
 	"\rphase_percent\x18\x02 \x01(\x01R\fphasePercent\x12'\n" +
@@ -4593,7 +4609,9 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\x0fchunks_embedded\x18\x10 \x01(\x05R\x0echunksEmbedded\x120\n" +
 	"\x14reuse_vectors_loaded\x18\x11 \x01(\x05R\x12reuseVectorsLoaded\x12%\n" +
 	"\x0echunks_dropped\x18\x12 \x01(\x05R\rchunksDropped\x12Q\n" +
-	"\x0emodel_download\x18\x13 \x01(\v2*.lmsemanticsearch.v1.ModelDownloadProgressR\rmodelDownload\"X\n" +
+	"\x0emodel_download\x18\x13 \x01(\v2*.lmsemanticsearch.v1.ModelDownloadProgressR\rmodelDownload\x12;\n" +
+	"\x1achunks_reused_from_catalog\x18\x14 \x01(\x05R\x17chunksReusedFromCatalog\x12F\n" +
+	" chunks_reused_from_main_checkout\x18\x15 \x01(\x05R\x1cchunksReusedFromMainCheckout\"X\n" +
 	"\n" +
 	"OutcomeRow\x124\n" +
 	"\x04kind\x18\x01 \x01(\x0e2 .lmsemanticsearch.v1.OutcomeKindR\x04kind\x12\x14\n" +

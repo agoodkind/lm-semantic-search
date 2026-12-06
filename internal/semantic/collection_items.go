@@ -173,6 +173,7 @@ func (service *Service) appendCollectionItemRows(
 		if embeddingModelsCompatible(embeddingModel, service.cfg.EmbeddingModel) {
 			state.Reuse[contentVectorKey(contentValue)] = model.ReuseVector{
 				Vector:           vector,
+				Origin:           model.ReuseOriginOther,
 				SourceModelKnown: embeddingModel != "",
 			}
 		}

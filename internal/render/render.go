@@ -462,6 +462,10 @@ func renderProgressLines(progress view.ProgressSurface) []string {
 	}
 
 	lines = append(lines, BreakdownLines(progress.Breakdown)...)
+	if progress.ReuseLine != "" {
+		lines = append(lines, "  "+progress.ReuseLine)
+	}
+
 	if progress.ScopeLine != "" {
 		lines = append(lines, "  "+progress.ScopeLine)
 	}

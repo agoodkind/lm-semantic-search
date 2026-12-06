@@ -171,6 +171,11 @@ func (manager *Manager) reuseFromSource(
 	}
 
 	if sourceErr == nil {
+		for key, vector := range sourceReuse {
+			vector.Origin = source.origin
+			sourceReuse[key] = vector
+		}
+
 		return mergedReuse(targetReuse, sourceReuse), nil
 	}
 

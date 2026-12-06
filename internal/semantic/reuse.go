@@ -235,34 +235,82 @@ func (service *Service) loadReuseVectorsFiltered(
 			return fmt.Errorf("iterate %s: %w", collectionName, nextErr)
 		}
 
-		contentColumn := resultSet.GetColumn(contentFieldName)
-		vectorColumn := resultSet.GetColumn(denseVectorFieldName)
-		if contentColumn == nil || vectorColumn == nil {
-			return ErrSearchResultIncomplete
-		}
-
-		embeddingModelColumn := resultSet.GetColumn(embeddingModelFieldName)
-		for rowIndex := range resultSet.ResultCount {
-			contentValue, contentErr := contentColumn.GetAsString(rowIndex)
-			if contentErr != nil {
-				return fmt.Errorf("read content column at %d: %w", rowIndex, contentErr)
-			}
-
-			vector, vectorErr := milvusstore.VectorAt(vectorColumn, rowIndex)
-			if vectorErr != nil {
-				return fmt.Errorf("read vector column at %d: %w", rowIndex, vectorErr)
-			}
-
-			embeddingModel, modelErr := nullableStringAt(embeddingModelColumn, rowIndex)
-			if modelErr != nil {
-				return fmt.Errorf("read embedding model of reuse row %d: %w", rowIndex, modelErr)
-			}
-
-			reuse[contentVectorKey(contentValue)] = model.ReuseVector{
-				Vector:           vector,
-				SourceModelKnown: embeddingModel != "",
-			}
-			rowsRead++
+		count, readErr := readReuseVectorPage(ctx, resultSet, reuse)
+		rowsRead += count
+		if readErr != nil {
+			return readErr
 		}
 	}
+}
+
+func readReuseVectorPage(
+	ctx context.Context,
+	resultSet milvusclient.ResultSet,
+	reuse map[string]model.ReuseVector,
+) (int, error) {
+	rowsRead := 0
+
+	contentColumn := resultSet.GetColumn(contentFieldName)
+	vectorColumn := resultSet.GetColumn(denseVectorFieldName)
+	if contentColumn == nil || vectorColumn == nil {
+		return 0, ErrSearchResultIncomplete
+	}
+
+	embeddingModelColumn := resultSet.GetColumn(embeddingModelFieldName)
+	for rowIndex := range resultSet.ResultCount {
+		contentValue, contentErr := contentColumn.GetAsString(rowIndex)
+		if contentErr != nil {
+			slog.ErrorContext(
+				ctx,
+				"read reuse row content failed",
+				"row",
+				rowIndex,
+				"err",
+				contentErr,
+			)
+
+			return rowsRead, fmt.Errorf("read content column at %d: %w", rowIndex, contentErr)
+		}
+
+		vector, vectorErr := milvusstore.VectorAt(vectorColumn, rowIndex)
+		if vectorErr != nil {
+			slog.ErrorContext(
+				ctx,
+				"read reuse row vector failed",
+				"row",
+				rowIndex,
+				"err",
+				vectorErr,
+			)
+
+			return rowsRead, fmt.Errorf("read vector column at %d: %w", rowIndex, vectorErr)
+		}
+
+		embeddingModel, modelErr := nullableStringAt(embeddingModelColumn, rowIndex)
+		if modelErr != nil {
+			slog.ErrorContext(
+				ctx,
+				"read reuse row embedding model failed",
+				"row",
+				rowIndex,
+				"err",
+				modelErr,
+			)
+
+			return rowsRead, fmt.Errorf(
+				"read embedding model of reuse row %d: %w",
+				rowIndex,
+				modelErr,
+			)
+		}
+
+		reuse[contentVectorKey(contentValue)] = model.ReuseVector{
+			Vector:           vector,
+			Origin:           model.ReuseOriginOther,
+			SourceModelKnown: embeddingModel != "",
+		}
+		rowsRead++
+	}
+
+	return rowsRead, nil
 }
