@@ -246,9 +246,11 @@ func (server *reuseLookupServer) Query(
 	request *milvuspb.QueryRequest,
 ) (*milvuspb.QueryResults, error) {
 	ids := reuseLookupRequestIDs(request.GetExpr())
+
 	if strings.HasPrefix(request.GetCollectionName(), reuseCatalogCollectionPrefix) {
 		ids = reuseLookupFilterValues(request.GetExpr(), reuseCatalogRowKeyFieldName)
 	}
+
 	server.mutex.Lock()
 	server.requests = append(
 		server.requests,
@@ -1049,7 +1051,11 @@ func TestBoundedContentReuseReadsCatalogAndTarget(t *testing.T) {
 	reuse, err := service.LoadReuseVectorsForContentsInCollection(
 		context.Background(),
 		target,
-		[]model.StoredChunk{{Content: catalogContent}, {Content: targetContent}, {Content: "unmatched"}},
+		[]model.StoredChunk{
+			{Content: catalogContent},
+			{Content: targetContent},
+			{Content: "unmatched"},
+		},
 	)
 	if err != nil {
 		t.Fatalf("load reuse from the catalog and target: %v", err)
@@ -1062,6 +1068,7 @@ func TestBoundedContentReuseReadsCatalogAndTarget(t *testing.T) {
 	}
 
 	catalog := reuseCatalogCollectionName(service.cfg, reuseLookupTestDimension)
+
 	requests, _ := server.snapshot()
 	for _, request := range requests {
 		if request.Collection != catalog && request.Collection != target {

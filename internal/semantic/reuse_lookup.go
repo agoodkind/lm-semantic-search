@@ -46,49 +46,6 @@ func (service *Service) LoadReuseVectorsForContents(
 	return service.loadReuseVectorsForContents(ctx, collectionName, chunks, true)
 }
 
-// LoadReuseVectorsForContentsInCollection checks the shared catalog and only the target collection.
-func (service *Service) LoadReuseVectorsForContentsInCollection(
-	ctx context.Context,
-	collectionName string,
-	chunks []model.StoredChunk,
-) (map[string]model.ReuseVector, error) {
-	return service.loadReuseVectorsForContents(ctx, collectionName, chunks, false)
-}
-
-func (service *Service) loadReuseVectorsForContents(
-	ctx context.Context,
-	collectionName string,
-	chunks []model.StoredChunk,
-	includeRegistry bool,
-) (map[string]model.ReuseVector, error) {
-	reuse := make(map[string]model.ReuseVector)
-	if !service.Available() || len(chunks) == 0 {
-		return reuse, nil
-	}
-
-	contentsByStorageKey, storageKeys := service.reuseCandidates(chunks)
-	if err := service.loadCatalogReuse(ctx, storageKeys, contentsByStorageKey, reuse); err != nil {
-		return nil, err
-	}
-
-	if len(missingReuseContents(contentsByStorageKey, reuse)) == 0 {
-		return reuse, nil
-	}
-
-	var err error
-	if includeRegistry {
-		err = service.loadCollectionReuse(ctx, collectionName, contentsByStorageKey, reuse)
-	} else if collectionName != "" {
-		err = service.loadRegisteredReuseSource(ctx, collectionName, true, contentsByStorageKey, reuse)
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	return reuse, nil
-}
-
 // LoadReuseVectorsForContentsFrom reads only the listed collections in order without reading the content vector catalog or the registry.
 // The method loads a listed collection when it is not resident.
 func (service *Service) LoadReuseVectorsForContentsFrom(

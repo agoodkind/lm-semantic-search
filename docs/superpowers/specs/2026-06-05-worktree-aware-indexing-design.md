@@ -64,6 +64,25 @@ recorded source collection for chunks without a match. The build embeds chunks w
   not derive a starting commit from HEAD. The recorded source is a reuse choice
   and does not identify the checkout that created the worktree.
 
+## Milvus embedding lookup
+
+Each step passes only chunks that still need an embedding to the next step.
+
+```mermaid
+flowchart TD
+    subgraph Before["Before"]
+        B1["Check the destination collection"]
+        B1 -->|Unmatched chunks| B2["Check the recorded source if available"]
+        B2 -->|Still unmatched| B3["Generate embeddings"]
+    end
+    subgraph After["After"]
+        A1["Check the shared catalog by content hash and model"]
+        A1 -->|Unmatched chunks| A2["Check the destination collection"]
+        A2 -->|Still unmatched| A3["Check the recorded source if available"]
+        A3 -->|Still unmatched| A4["Generate embeddings"]
+    end
+```
+
 ## Topology from `.git`
 
 All worktree topology is derived live at resolve time from `.git`:
