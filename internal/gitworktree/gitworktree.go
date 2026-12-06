@@ -8,6 +8,7 @@
 package gitworktree
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -175,13 +176,41 @@ func PathInsideSubmodule(rootPath string, rootCommonDir string, path string) (st
 // (its directory unmounted while the admin entry stays) still reports tracked
 // and is never mistaken for a removal.
 func WorktreeTracked(commonDir string, worktreeRoot string) bool {
-	if commonDir == "" {
+	return linkedWorktreeAdminDir(commonDir, worktreeRoot) != ""
+}
+
+// WorktreeLinkMissing reports a retained directory with a missing Git link.
+//
+// The repository must have an unlocked worktree registration that points to
+// the missing .git file. Locked worktrees can be temporarily unavailable.
+func WorktreeLinkMissing(commonDir string, worktreeRoot string) bool {
+	root, err := os.Lstat(worktreeRoot)
+	if err != nil || !root.IsDir() {
 		return false
+	}
+
+	if _, err := os.Lstat(filepath.Join(worktreeRoot, ".git")); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+
+	adminDir := linkedWorktreeAdminDir(commonDir, worktreeRoot)
+	if adminDir == "" {
+		return false
+	}
+
+	_, err = os.Lstat(filepath.Join(adminDir, "locked"))
+
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func linkedWorktreeAdminDir(commonDir string, worktreeRoot string) string {
+	if commonDir == "" {
+		return ""
 	}
 
 	entries, err := os.ReadDir(filepath.Join(commonDir, "worktrees"))
 	if err != nil {
-		return false
+		return ""
 	}
 
 	wantGitDir := filepath.Clean(filepath.Join(worktreeRoot, ".git"))
@@ -191,17 +220,34 @@ func WorktreeTracked(commonDir string, worktreeRoot string) bool {
 			continue
 		}
 
-		target, ok := readTrimmed(filepath.Join(commonDir, "worktrees", entry.Name(), "gitdir"))
-		if !ok {
+		adminDir := filepath.Join(commonDir, "worktrees", entry.Name())
+		target, ok := readTrimmed(filepath.Join(adminDir, "gitdir"))
+		if !ok || target == "" {
 			continue
 		}
 
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(adminDir, target)
+		}
+
 		if filepath.Clean(target) == wantGitDir {
-			return true
+			return adminDir
 		}
 	}
 
-	return false
+	return ""
+}
+
+// MainWorktreeRoot returns the checkout that owns a standard .git directory.
+//
+// Linked worktrees share the common directory of that checkout. For example,
+// a common directory of /src/repo/.git identifies /src/repo.
+func MainWorktreeRoot(commonDir string) string {
+	if filepath.Base(commonDir) == ".git" {
+		return filepath.Dir(commonDir)
+	}
+
+	return ""
 }
 
 // SiblingWorktreeRoots returns the resolved worktree roots that share
@@ -227,8 +273,8 @@ func SiblingWorktreeRoots(commonDir string) []string {
 	}
 
 	// The main worktree root is the parent of a standard ".git" common dir.
-	if filepath.Base(commonDir) == ".git" {
-		addRoot(filepath.Dir(commonDir))
+	if root := MainWorktreeRoot(commonDir); root != "" {
+		addRoot(root)
 	}
 
 	entries, err := os.ReadDir(filepath.Join(commonDir, "worktrees"))

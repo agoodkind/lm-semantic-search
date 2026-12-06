@@ -83,6 +83,11 @@ type semanticReuseLoader interface {
 		collectionName string,
 		chunks []model.StoredChunk,
 	) (map[string]model.ReuseVector, error)
+	LoadReuseVectorsForContentsInCollection(
+		ctx context.Context,
+		collectionName string,
+		chunks []model.StoredChunk,
+	) (map[string]model.ReuseVector, error)
 	LoadReuseVectorsForContentsFrom(
 		ctx context.Context,
 		collectionNames []string,

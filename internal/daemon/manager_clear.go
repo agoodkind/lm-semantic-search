@@ -18,6 +18,14 @@ func (manager *Manager) ClearIndex(
 	requestedPath string,
 	_ model.ClientInfo,
 ) (model.Codebase, error) {
+	return manager.clearIndex(ctx, requestedPath, false)
+}
+
+func (manager *Manager) clearIndex(
+	ctx context.Context,
+	requestedPath string,
+	abandonedWorktreeOnly bool,
+) (model.Codebase, error) {
 	if manager.config.IngestionDisabled {
 		return model.Codebase{}, adapterr.NewIngestionDisabled()
 	}
@@ -45,14 +53,18 @@ func (manager *Manager) ClearIndex(
 
 	for {
 		manager.mu.Lock()
-		matches := manager.findCodebasesByCoverage(canonicalPath)
-		if len(matches) == 0 {
-			manager.mu.Unlock()
-			return model.Codebase{}, errors.New("codebase not tracked: " + requestedPath)
+		selected, selectErr := manager.selectCodebaseToClear(
+			canonicalPath,
+			requestedPath,
+			abandonedWorktreeOnly,
+		)
+		manager.mu.Unlock()
+
+		if selectErr != nil || selected.ID == "" {
+			return model.Codebase{}, selectErr
 		}
 
-		codebase = matches[0]
-		manager.mu.Unlock()
+		codebase = selected
 		jobDone, cancel, cancelErr := manager.beginActiveJobCancellation(codebase)
 		if cancelErr != nil {
 			return model.Codebase{}, cancelErr
@@ -109,6 +121,31 @@ func (manager *Manager) ClearIndex(
 	manager.notifyCodebaseRemoved(ctx, current.ID)
 
 	return current, nil
+}
+
+func (manager *Manager) selectCodebaseToClear(
+	canonicalPath string,
+	requestedPath string,
+	abandonedWorktreeOnly bool,
+) (model.Codebase, error) {
+	if abandonedWorktreeOnly {
+		candidate, found := manager.findCodebaseByExactRoot(canonicalPath)
+		if !found || candidate.Kind == model.CodebaseKindDocument ||
+			candidate.AutoIndexingPaused || !worktreeIndexAbandoned(candidate) {
+			var skipped model.Codebase
+
+			return skipped, nil
+		}
+
+		return candidate, nil
+	}
+
+	matches := manager.findCodebasesByCoverage(canonicalPath)
+	if len(matches) == 0 {
+		return model.Codebase{}, errors.New("codebase not tracked: " + requestedPath)
+	}
+
+	return matches[0], nil
 }
 
 func (manager *Manager) removeCodebaseArtifacts(

@@ -534,6 +534,14 @@ func (f *fakeSemantic) LoadReuseVectorsForContents(
 	return map[string]model.ReuseVector{}, nil
 }
 
+func (f *fakeSemantic) LoadReuseVectorsForContentsInCollection(
+	ctx context.Context,
+	collectionName string,
+	chunks []model.StoredChunk,
+) (map[string]model.ReuseVector, error) {
+	return f.LoadReuseVectorsForContentsFrom(ctx, []string{collectionName}, chunks)
+}
+
 func (f *fakeSemantic) LoadReuseVectorsForContentsFrom(
 	ctx context.Context,
 	collectionNames []string,

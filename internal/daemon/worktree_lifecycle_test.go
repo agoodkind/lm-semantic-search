@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -113,6 +114,85 @@ func TestRepairAutoCleansRemovedWorktree(t *testing.T) {
 		t.Fatalf(
 			"semantic.Drop was not called for the worktree path; dropped = %v",
 			semantic.dropped,
+		)
+	}
+}
+
+func TestRepairCleansRetainedDirectoryWithMissingWorktreeLink(t *testing.T) {
+	tests := []struct {
+		name        string
+		removeLink  bool
+		lock        bool
+		wantRemoved bool
+	}{
+		{name: "missing link", removeLink: true, wantRemoved: true},
+		{name: "locked registration", removeLink: true, lock: true},
+		{name: "live worktree"},
+	}
+
+	for _, test := range tests {
+		t.Run(
+			test.name,
+			func(t *testing.T) {
+				manager, _, _ := newTestManager(t)
+				mainRoot := filepath.Join(evalSym(t, t.TempDir()), "repo")
+				worktreeRoot := filepath.Join(mainRoot, "feature")
+				makeMainRepo(t, mainRoot)
+				makeLinkedWorktree(t, mainRoot, "feature", worktreeRoot, "feature")
+
+				commonDir := filepath.Join(mainRoot, ".git")
+				if test.lock {
+					writeWorktreeFile(
+						t,
+						filepath.Join(commonDir, "worktrees", "feature", "locked"),
+						"offline",
+					)
+				}
+
+				if test.removeLink {
+					if err := os.Remove(filepath.Join(worktreeRoot, ".git")); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				main := newCodebaseRecord(mainRoot)
+				main.Status = model.CodebaseStatusIndexed
+				main.CollectionName = "main_collection"
+				worktree := newCodebaseRecord(worktreeRoot)
+				worktree.Status = model.CodebaseStatusIndexed
+				worktree.WorktreeCommonDir = commonDir
+				worktree.CollectionName = "worktree_collection"
+
+				manager.codebases[main.ID] = main
+				manager.codebases[worktree.ID] = worktree
+				semantic := worktreeSemantic(worktree.CollectionName)
+				semantic.listCollections = func(context.Context) ([]string, error) {
+					return []string{main.CollectionName, worktree.CollectionName}, nil
+				}
+				manager.semantic = semantic
+
+				manager.RepairMissingCollections(context.Background())
+
+				if _, tracked := manager.codebases[worktree.ID]; tracked == test.wantRemoved {
+					t.Fatalf("worktree index tracked = %t, want %t", tracked, !test.wantRemoved)
+				}
+
+				if dropped := slices.Contains(
+					semantic.dropped,
+					worktreeRoot,
+				); dropped != test.wantRemoved {
+					t.Fatalf("worktree collection dropped = %t, want %t", dropped, test.wantRemoved)
+				}
+
+				if _, tracked := manager.codebases[main.ID]; !tracked ||
+					slices.Contains(semantic.dropped, mainRoot) {
+					t.Fatal("repair removed the main checkout's index")
+				}
+
+				if _, err := os.Stat(filepath.Join(worktreeRoot, "feature.go")); err != nil {
+					t.Fatalf("repair removed a file from the worktree: %v", err)
+				}
+			},
 		)
 	}
 }

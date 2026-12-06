@@ -85,9 +85,9 @@ func (manager *Manager) contentReuseForChangedFile(
 			var loadErr error
 			switch source.ContentReuse.lookup {
 			case contentReuseLookupListedCollections:
-				loaded, loadErr = manager.semantic.LoadReuseVectorsForContentsFrom(
+				loaded, loadErr = manager.semantic.LoadReuseVectorsForContentsInCollection(
 					ctx,
-					[]string{source.CollectionName},
+					source.CollectionName,
 					chunks,
 				)
 			case contentReuseLookupStoreWide:
@@ -117,14 +117,21 @@ func (manager *Manager) contentReuseForChangedFile(
 			return nil
 		},
 	)
-	if err != nil || source.ContentReuse.source == nil {
+	if err != nil {
 		return reuse, err
 	}
 
-	return manager.declaredSourceContentReuse(ctx, source.ContentReuse.source, chunks, reuse)
+	for _, candidate := range source.ContentReuse.sources {
+		reuse, err = manager.reuseFromSource(ctx, candidate, chunks, reuse)
+		if err != nil {
+			return reuse, err
+		}
+	}
+
+	return reuse, nil
 }
 
-func (manager *Manager) declaredSourceContentReuse(
+func (manager *Manager) reuseFromSource(
 	ctx context.Context,
 	source *jobSourceReuse,
 	chunks []model.StoredChunk,
@@ -170,7 +177,7 @@ func (manager *Manager) declaredSourceContentReuse(
 	if errors.Is(sourceErr, context.Canceled) {
 		slog.WarnContext(
 			ctx,
-			"declared source collection read canceled",
+			"reuse source collection read canceled",
 			"job_id",
 			source.jobID,
 			"source_collection",
@@ -180,7 +187,7 @@ func (manager *Manager) declaredSourceContentReuse(
 		)
 
 		return targetReuse, fmt.Errorf(
-			"read reuse vectors from declared source collection %s canceled: %w",
+			"read reuse vectors from source collection %s canceled: %w",
 			source.collection,
 			sourceErr,
 		)
@@ -189,7 +196,7 @@ func (manager *Manager) declaredSourceContentReuse(
 	if source.disabled.CompareAndSwap(false, true) {
 		slog.WarnContext(
 			ctx,
-			"declared source collection read failed and the job continues with only the target collection",
+			"reuse source collection read failed; skipping it for this job",
 			"job_id",
 			source.jobID,
 			"source_path",

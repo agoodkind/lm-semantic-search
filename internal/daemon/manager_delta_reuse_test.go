@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"goodkind.io/lm-semantic-search/internal/clock"
+	"goodkind.io/lm-semantic-search/internal/gitworktree"
 	"goodkind.io/lm-semantic-search/internal/indexer"
 	"goodkind.io/lm-semantic-search/internal/merkle"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -180,7 +181,7 @@ func TestRunDeltaSyncCreatesGraphTaskForLegacyEmptyKindCodebase(t *testing.T) {
 	}
 }
 
-func TestRunDeltaSyncReadsOnlyTargetAndDeclaredSource(t *testing.T) {
+func TestRunDeltaSyncBoundsReuseCollectionReads(t *testing.T) {
 	t.Run(
 		"added file reuses declared source vectors",
 		func(t *testing.T) {
@@ -238,57 +239,67 @@ func TestRunDeltaSyncReadsOnlyTargetAndDeclaredSource(t *testing.T) {
 		},
 	)
 
-	t.Run(
-		"added file without declared source reads only the target",
-		func(t *testing.T) {
-			addedContent := "package feature\n\nfunc Added() string { return \"shared\" }\n"
-			manager, codebase, job, fake := newWorktreeDeltaReuseFixture(
-				t,
-				map[string]model.ReuseVector{
-					hashText(addedContent): {Vector: []float32{1, 2, 3}},
-				},
-				false,
-			)
-			writeDeltaFixtureFile(t, job.CanonicalPath, "added.go", addedContent)
-			manager.runner = deltaReuseRunner(map[string]string{
-				"added.go":   addedContent,
-				"feature.go": addedContent,
-			})
-
-			completed := syncWorktreeDeltaReuseFixture(t, manager, codebase, job)
-			if completed.Progress.ChunksEmbedded <= 0 {
-				t.Fatalf(
-					"The sync without a declared source must embed more than 0 chunks instead of %d.",
-					completed.Progress.ChunksEmbedded,
-				)
-			}
-
-			if completed.Progress.ChunksReused != 0 {
-				t.Fatalf(
-					"The sync without a declared source must reuse 0 chunks instead of %d.",
-					completed.Progress.ChunksReused,
-				)
-			}
-
-			readCollections := fake.reuseContentCollectionNames()
-			if len(readCollections) == 0 {
-				t.Fatal("The sync recorded no content lookup.")
-			}
-
-			wantCollections := []string{"cc_feature"}
-			if !slices.Equal(readCollections, wantCollections) {
-				t.Fatalf(
-					"The content lookups read collections %v instead of only the target collection %v.",
-					readCollections,
-					wantCollections,
-				)
-			}
-
-			if calls := fake.reuseCollectionsSnapshot(); len(calls) != 0 {
-				t.Fatalf("The sync must not load a full collection in recorded calls %v.", calls)
-			}
+	mainFallbacks := []struct {
+		name         string
+		declare      bool
+		indexedFiles int32
+		wantReads    []string
+	}{
+		{
+			name:         "recorded source unavailable",
+			declare:      true,
+			indexedFiles: 0,
+			wantReads:    []string{"cc_feature", "cc_repo"},
 		},
-	)
+		{
+			name:         "recorded source has no match",
+			declare:      true,
+			indexedFiles: 1,
+			wantReads:    []string{"cc_feature", "cc_recorded", "cc_repo"},
+		},
+		{
+			name:         "source not declared",
+			declare:      false,
+			indexedFiles: 0,
+			wantReads:    []string{"cc_feature", "cc_repo"},
+		},
+	}
+
+	for _, fallback := range mainFallbacks {
+		t.Run(
+			fallback.name,
+			func(t *testing.T) {
+				addedContent := "package feature\n\nfunc Added() string { return \"shared\" }\n"
+				manager, codebase, job, fake := newWorktreeDeltaReuseFixture(
+					t,
+					map[string]model.ReuseVector{
+						hashText(addedContent): {Vector: []float32{1, 2, 3}},
+					},
+					false,
+				)
+				if fallback.declare {
+					recordWorktreeReuseSource(t, manager, codebase, fallback.indexedFiles)
+				}
+
+				writeDeltaFixtureFile(t, job.CanonicalPath, "added.go", addedContent)
+				manager.runner = deltaReuseRunner(map[string]string{
+					"added.go":   addedContent,
+					"feature.go": addedContent,
+				})
+
+				completed := syncWorktreeDeltaReuseFixture(t, manager, codebase, job)
+				if completed.Progress.ChunksEmbedded != 0 || completed.Progress.ChunksReused == 0 {
+					t.Fatalf(
+						"main checkout fallback embedded %d chunks and reused %d",
+						completed.Progress.ChunksEmbedded,
+						completed.Progress.ChunksReused,
+					)
+				}
+
+				requireWorktreeReuseReads(t, fake, fallback.wantReads)
+			},
+		)
+	}
 
 	t.Run(
 		"modified only does not seed siblings",
@@ -304,6 +315,46 @@ func TestRunDeltaSyncReadsOnlyTargetAndDeclaredSource(t *testing.T) {
 			}
 		},
 	)
+}
+
+func recordWorktreeReuseSource(
+	t *testing.T,
+	manager *Manager,
+	target model.Codebase,
+	indexedFiles int32,
+) {
+	t.Helper()
+
+	repository, linked := gitworktree.Resolve(target.CanonicalPath)
+	if !linked {
+		t.Fatal("test target is not a Git worktree")
+	}
+
+	mainRoot := gitworktree.MainWorktreeRoot(repository.CommonDir)
+	recordedRoot := filepath.Join(filepath.Dir(mainRoot), "recorded")
+	makeLinkedWorktree(t, mainRoot, "recorded", recordedRoot, "recorded")
+
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	main, found := manager.findCodebaseByExactRoot(mainRoot)
+	if !found {
+		t.Fatal("test repository has no main index")
+	}
+
+	recorded := newCodebaseRecord(recordedRoot)
+	recorded.Status = model.CodebaseStatusIndexed
+	recorded.CollectionName = "cc_recorded"
+	recorded.EffectiveConfig = main.EffectiveConfig
+	recorded.LastSuccessfulRun = &model.IndexRunSummary{
+		IndexedFiles: indexedFiles,
+		TotalChunks:  indexedFiles,
+		Status:       "completed",
+	}
+	manager.codebases[recorded.ID] = recorded
+
+	target.WorktreeSourcePath = recordedRoot
+	manager.codebases[target.ID] = target
 }
 
 func syncWorktreeDeltaReuseFixture(

@@ -17,6 +17,7 @@ import (
 	"github.com/milvus-io/milvus/pkg/v3/util/merr"
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/config"
+	"goodkind.io/lm-semantic-search/internal/model"
 	"google.golang.org/grpc/peer"
 )
 
@@ -180,6 +181,58 @@ func (service *Service) createReuseCatalog(
 	_, err = service.ensureMmapEnabledOnce(ctx, collectionName, mmapCreatedReuseCatalog)
 
 	return err
+}
+
+// LoadReuseVectorsForContentsInCollection checks the shared catalog first.
+//
+// It checks the target collection for any remaining chunks. The target
+// collection is the only codebase collection it reads.
+func (service *Service) LoadReuseVectorsForContentsInCollection(
+	ctx context.Context,
+	collectionName string,
+	chunks []model.StoredChunk,
+) (map[string]model.ReuseVector, error) {
+	return service.loadReuseVectorsForContents(ctx, collectionName, chunks, false)
+}
+
+func (service *Service) loadReuseVectorsForContents(
+	ctx context.Context,
+	collectionName string,
+	chunks []model.StoredChunk,
+	includeRegistry bool,
+) (map[string]model.ReuseVector, error) {
+	reuse := make(map[string]model.ReuseVector)
+	if !service.Available() || len(chunks) == 0 {
+		return reuse, nil
+	}
+
+	contentsByStorageKey, storageKeys := service.reuseCandidates(chunks)
+	if err := service.loadCatalogReuse(ctx, storageKeys, contentsByStorageKey, reuse); err != nil {
+		return nil, err
+	}
+
+	if len(missingReuseContents(contentsByStorageKey, reuse)) == 0 {
+		return reuse, nil
+	}
+
+	var err error
+	if includeRegistry {
+		err = service.loadCollectionReuse(ctx, collectionName, contentsByStorageKey, reuse)
+	} else if collectionName != "" {
+		err = service.loadRegisteredReuseSource(
+			ctx,
+			collectionName,
+			true,
+			contentsByStorageKey,
+			reuse,
+		)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return reuse, nil
 }
 
 func (service *Service) loadReuseCatalogKeys(
