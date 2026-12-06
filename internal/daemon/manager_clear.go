@@ -132,7 +132,9 @@ func (manager *Manager) selectCodebaseToClear(
 		candidate, found := manager.findCodebaseByExactRoot(canonicalPath)
 		if !found || candidate.Kind == model.CodebaseKindDocument ||
 			candidate.AutoIndexingPaused || !worktreeIndexAbandoned(candidate) {
-			return model.Codebase{}, nil
+			var skipped model.Codebase
+
+			return skipped, nil
 		}
 
 		return candidate, nil
