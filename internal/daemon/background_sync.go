@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1164,92 +1163,6 @@ const (
 	WatcherStateRunning = "running"
 	WatcherStateQueued  = "queued"
 )
-
-// WatcherActivity is one unit of admission or queued-path state the background
-// syncer owns. StatusSnapshot removes an admitted entry once its converge job is
-// registered, so a status reply reports the work once through the job store.
-type WatcherActivity struct {
-	CodebaseID   string
-	State        string
-	PendingPaths int
-	StartedAt    time.Time
-}
-
-// WatcherActivityReporter lets the manager read file-change work during
-// a status request without depending on the syncer.
-type WatcherActivityReporter interface {
-	WatcherActivity() []WatcherActivity
-}
-
-// WatcherActivity reports admitted converge jobs and pending file changes.
-//
-// An admitted converge stays queued until the worker records its start time.
-// Before then, the job may wait for an index slot or the shared advisory lock.
-//
-// Results:
-//   - Each entry records the current converge and pending paths for a codebase.
-//   - The method sorts entries by codebase ID.
-func (syncer *BackgroundSync) WatcherActivity() []WatcherActivity {
-	syncer.convergeMu.Lock()
-	admitted := make(map[string]time.Time, len(syncer.converging))
-	maps.Copy(admitted, syncer.converging)
-	syncer.convergeMu.Unlock()
-
-	// The event queue stores paths during the debounce window. The deferred
-	// buffer stores paths while the first build runs. The syncer adds both
-	// counts to report all pending paths for each codebase.
-	pending := map[string]int{}
-	if syncer.queue != nil {
-		pending = syncer.queue.PendingCounts()
-	}
-
-	for codebaseID, count := range syncer.deferredPathCounts() {
-		pending[codebaseID] += count
-	}
-
-	activity := make([]WatcherActivity, 0, len(admitted)+len(pending))
-	for codebaseID, startedAt := range admitted {
-		state := WatcherStateRunning
-		if startedAt.IsZero() {
-			state = WatcherStateQueued
-		}
-
-		activity = append(
-			activity,
-			WatcherActivity{
-				CodebaseID:   codebaseID,
-				State:        state,
-				PendingPaths: pending[codebaseID],
-				StartedAt:    startedAt,
-			},
-		)
-	}
-
-	for codebaseID, count := range pending {
-		if _, alreadyAdmitted := admitted[codebaseID]; alreadyAdmitted {
-			continue
-		}
-
-		activity = append(
-			activity,
-			WatcherActivity{
-				CodebaseID:   codebaseID,
-				State:        WatcherStateQueued,
-				PendingPaths: count,
-				StartedAt:    time.Time{},
-			},
-		)
-	}
-
-	sort.Slice(
-		activity,
-		func(first int, second int) bool {
-			return activity[first].CodebaseID < activity[second].CodebaseID
-		},
-	)
-
-	return activity
-}
 
 // start launches the file watcher plus the periodic and trigger-driven sync
 // loops.
