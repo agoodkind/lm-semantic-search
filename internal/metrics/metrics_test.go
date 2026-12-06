@@ -15,6 +15,9 @@ func reset() {
 	embedLatencyMSSum.Store(0)
 	embedInflight.Store(0)
 	embedChunksReusedTotal.Store(0)
+	reusedFromCatalog.Store(0)
+	reusedFromMainCheckout.Store(0)
+	reusedFromOther.Store(0)
 	convergeUpsertTotal.Store(0)
 	convergeRemoveTotal.Store(0)
 	convergeCopyChunksTotal.Store(0)
@@ -136,6 +139,22 @@ func TestChunksReusedIgnoresNonPositiveCounts(t *testing.T) {
 	ChunksReused(-1)
 	if got := Read().EmbedChunksReusedTotal; got != 3 {
 		t.Fatalf("EmbedChunksReusedTotal = %d, want 3", got)
+	}
+}
+
+func TestChunksReusedBySourceCountsEachLookup(t *testing.T) {
+	reset()
+
+	ChunksReusedBySource(12, 3, 7)
+	snapshot := Read()
+	want := ReuseTotals{Catalog: 3, MainCheckout: 7, Other: 2}
+	if snapshot.EmbedChunksReusedTotal != 12 || snapshot.EmbedReuseTotals != want {
+		t.Fatalf(
+			"reuse total = %d and sources = %+v, want 12 and %+v",
+			snapshot.EmbedChunksReusedTotal,
+			snapshot.EmbedReuseTotals,
+			want,
+		)
 	}
 }
 

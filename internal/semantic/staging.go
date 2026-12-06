@@ -706,7 +706,7 @@ func (service *Service) embedChunkBatch(
 	// and a caller that never inserts still avoided the embed. It is the same
 	// boundary metrics.EmbedBatchDone counts a batch at, so the two counters
 	// together report what a batch cost and what it skipped.
-	metrics.ChunksReused(reused)
+	metrics.ChunksReusedBySource(reused, reuseSources.Catalog, reuseSources.MainCheckout)
 	if len(missTexts) == 0 {
 		return chunkBatchEmbedding{
 			vectors:         vectors,

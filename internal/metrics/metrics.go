@@ -65,6 +65,7 @@ type Snapshot struct {
 	EmbedLatencyMSSum      int64
 	EmbedInflight          int64
 	EmbedChunksReusedTotal int64
+	EmbedReuseTotals       ReuseTotals
 	// EmbedInputsRefusedEmpty counts inputs a provider refused because they carry
 	// no non-whitespace character. Its expected steady-state value is zero: the
 	// callers that assemble inputs are meant to have excluded such content long
@@ -281,6 +282,7 @@ func Read() Snapshot {
 		EmbedLatencyMSSum:                       embedLatencyMSSum.Load(),
 		EmbedInflight:                           embedInflight.Load(),
 		EmbedChunksReusedTotal:                  embedChunksReusedTotal.Load(),
+		EmbedReuseTotals:                        snapshotReuseTotals(),
 		EmbedInputsRefusedEmpty:                 embedInputsRefusedEmpty.Load(),
 		ConvergeUpsertTotal:                     convergeUpsertTotal.Load(),
 		ConvergeRemoveTotal:                     convergeRemoveTotal.Load(),

@@ -230,6 +230,7 @@ func TestWorktreeWithoutDeclaredSourceReusesMainCheckout(t *testing.T) {
 	sourceRun := harness.waitForJob(harness.startIndexAt(repository))
 	requireCompleted(t, sourceRun)
 
+	before := mainCheckoutReuseTotal(t, harness)
 	targetRun := harness.waitForJob(harness.startIndexAt(target))
 	requireCompleted(t, targetRun)
 	requireReusedWithoutEmbedding(t, targetRun)
@@ -244,13 +245,36 @@ func TestWorktreeWithoutDeclaredSourceReusesMainCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantLine := fmt.Sprintf("Reused chunks by source: 0 shared catalog · %d main checkout · 0 other", progress.GetChunksReused())
+	wantLine := fmt.Sprintf("chunks_reused_from_main_checkout=%d", progress.GetChunksReused())
 	if !strings.Contains(details.GetDisplayText(), wantLine) {
 		t.Fatalf("Job text does not contain %q: %s", wantLine, details.GetDisplayText())
+	}
+	if !strings.Contains(details.GetDisplayText(), "chunks_embedded=0") ||
+		strings.ContainsAny(details.GetDisplayText(), "🧩├└") {
+		t.Fatalf("Job uses an unexpected chunk breakdown: %s", details.GetDisplayText())
+	}
+	if got, want := mainCheckoutReuseTotal(t, harness)-before, int64(progress.GetChunksReused()); got != want {
+		t.Fatalf("Daemon status reports %d reused chunks from the main checkout, want %d.", got, want)
 	}
 	if strings.Contains(harness.indexStatusAt(target).GetDisplayText(), "worktree_reuse_unavailable_reason=") {
 		t.Fatalf("The status must omit the reuse reason field from status text %s.", harness.indexStatusAt(target).GetDisplayText())
 	}
+}
+
+func mainCheckoutReuseTotal(t *testing.T, harness *harness) int64 {
+	t.Helper()
+	status, err := harness.client.GetStatus(correlatedContext(), &pb.GetStatusRequest{})
+	if err != nil {
+		t.Fatalf("read daemon status: %v", err)
+	}
+	for _, metric := range status.GetMetrics() {
+		if metric.GetName() == "embed_chunks_reused_from_main_checkout_total" {
+			return metric.GetIntValue()
+		}
+	}
+	t.Fatal("Daemon status omits the main checkout reuse counter.")
+
+	return 0
 }
 
 func TestParentBuildReusesAndAbsorbsIndexedSubdirectory(t *testing.T) {

@@ -376,7 +376,7 @@ func buildStatusMetrics(
 		list = append(list, activityCountMetrics(daemon)...)
 	}
 
-	return list
+	return append(list, processReuseMetrics(snapshot.EmbedReuseTotals)...)
 }
 
 var schedulerPriorities = []model.JobPriority{
@@ -736,7 +736,7 @@ func jobActivityRow(job model.Job) *pb.ActivityRow {
 
 	row.Metrics = append(row.Metrics, rowsMetric, batchesMetric)
 
-	return row
+	return withJobReuseMetrics(row, progress)
 }
 
 // pendingActivityRow projects one coalesced request waiting on its codebase's
@@ -772,4 +772,46 @@ func watcherActivityRow(entry WatcherActivity, canonicalPath string) *pb.Activit
 			timeMetric(statusGroupActivity, "started_at", entry.StartedAt),
 		},
 	}
+}
+
+func processReuseMetrics(counts metrics.ReuseTotals) []*pb.Metric {
+	return []*pb.Metric{
+		intMetric(
+			statusGroupEmbed,
+			"embed_chunks_reused_from_catalog_total",
+			counts.Catalog,
+			unitChunks,
+		),
+		intMetric(
+			statusGroupEmbed,
+			"embed_chunks_reused_from_main_checkout_total",
+			counts.MainCheckout,
+			unitChunks,
+		),
+		intMetric(
+			statusGroupEmbed,
+			"embed_chunks_reused_from_other_total",
+			counts.Other,
+			unitChunks,
+		),
+	}
+}
+
+func withJobReuseMetrics(row *pb.ActivityRow, progress *pb.Progress) *pb.ActivityRow {
+	catalog := int64(progress.GetChunksReusedFromCatalog())
+	mainCheckout := int64(progress.GetChunksReusedFromMainCheckout())
+	other := int64(progress.GetChunksReused()) - catalog - mainCheckout
+	row.Metrics = append(
+		row.Metrics,
+		intMetric(statusGroupActivity, "chunks_reused_from_catalog", catalog, unitChunks),
+		intMetric(
+			statusGroupActivity,
+			"chunks_reused_from_main_checkout",
+			mainCheckout,
+			unitChunks,
+		),
+		intMetric(statusGroupActivity, "chunks_reused_from_other", other, unitChunks),
+	)
+
+	return row
 }

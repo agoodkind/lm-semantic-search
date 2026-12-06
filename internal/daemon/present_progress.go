@@ -148,7 +148,7 @@ func resolveProgressSurface(job model.Job) view.ProgressSurface {
 			parts = append(parts, formatCount(progress.FilesRemoved)+" removed")
 		}
 
-		scopeLine = "Changed since last sync: " + strings.Join(parts, " · ")
+		scopeLine = "Changed since last sync: " + strings.Join(parts, ", ")
 	}
 
 	batchLine := ""
@@ -158,15 +158,11 @@ func resolveProgressSurface(job model.Job) view.ProgressSurface {
 		) + " of " + formatCount(progress.EmbeddingBatchesTotal)
 	}
 
-	reuseLine := ""
 	counts := progress.ReuseSources
-	if counts.Catalog > 0 || counts.MainCheckout > 0 {
-		reuseLine = fmt.Sprintf(
-			"Reused chunks by source: %s shared catalog · %s main checkout · %s other",
-			formatCount(counts.Catalog),
-			formatCount(counts.MainCheckout),
-			formatCount(progress.ChunksReused-counts.Catalog-counts.MainCheckout),
-		)
+	reused := view.ReuseCounts{
+		Catalog:      counts.Catalog,
+		MainCheckout: counts.MainCheckout,
+		Other:        progress.ChunksReused - counts.Catalog - counts.MainCheckout,
 	}
 
 	return view.ProgressSurface{
@@ -176,7 +172,7 @@ func resolveProgressSurface(job model.Job) view.ProgressSurface {
 		PercentLabel:      percentLabel,
 		PercentScopeLabel: percentScopeLabel,
 		BatchLine:         batchLine,
-		ReuseLine:         reuseLine,
+		ReuseCounts:       reused,
 	}
 }
 

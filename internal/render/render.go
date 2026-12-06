@@ -420,37 +420,30 @@ func renderGetJob(entry view.JobEntryView, found bool) string {
 	}
 
 	lines := []string{
-		"🧾 Job " + entry.ID,
-		"📁 Codebase: " + entry.CanonicalPath,
-		"⚙️ Operation: " + entry.Operation,
-		"🚦 State: " + entry.Surface.StateLabel,
+		"job_id=" + entry.ID,
+		"codebase=" + entry.CanonicalPath,
+		"operation=" + entry.Operation,
+		"state=" + entry.Surface.StateLabel,
 	}
 	if policy := SchedulingPolicy(entry.Surface.Scheduling); policy != "" {
-		lines = append(lines, "🗓️ Effective policy: "+policy)
+		lines = append(lines, "effective_policy="+policy)
 	}
 
 	if reason := SchedulingReason(entry.Surface.Scheduling); reason != "" {
-		lines = append(lines, "⏳ Waiting: "+reason)
+		lines = append(lines, "waiting="+reason)
 	}
 
-	lines = append(
-		lines,
-		"🔧 Phase: "+entry.PhaseLabel,
-		"📊 Run progress: "+entry.Progress.PercentLabel,
-	)
+	lines = append(lines, "phase="+entry.PhaseLabel, "run_progress="+entry.Progress.PercentLabel)
 	lines = append(lines, renderTimingLines(entry.Timing)...)
 	lines = append(lines, renderProgressLines(entry.Progress)...)
 	if entry.Surface.ErrorLine != "" {
-		lines = append(lines, "🧯 Error: "+entry.Surface.ErrorLine)
+		lines = append(lines, "error="+entry.Surface.ErrorLine)
 	}
 
 	return strings.Join(lines, "\n")
 }
 
-// renderProgressLines renders the resolved progress: heading, the shared
-// outcome tree (file and chunk breakdown), and the typed classification line.
-// The outcome tree is emitted verbatim from renderOutcomeBreakdown, so the
-// compact job surfaces and the status templates show a byte-identical tree.
+// renderProgressLines formats the heading and the measured job fields.
 func renderProgressLines(progress view.ProgressSurface) []string {
 	lines := make([]string, 0, 8)
 	if progress.Heading != "" {
@@ -462,8 +455,13 @@ func renderProgressLines(progress view.ProgressSurface) []string {
 	}
 
 	lines = append(lines, BreakdownLines(progress.Breakdown)...)
-	if progress.ReuseLine != "" {
-		lines = append(lines, "  "+progress.ReuseLine)
+	if progress.ReuseCounts.Catalog > 0 || progress.ReuseCounts.MainCheckout > 0 {
+		lines = append(
+			lines,
+			countField("chunks_reused_from_catalog", progress.ReuseCounts.Catalog),
+			countField("chunks_reused_from_main_checkout", progress.ReuseCounts.MainCheckout),
+			countField("chunks_reused_from_other", progress.ReuseCounts.Other),
+		)
 	}
 
 	if progress.ScopeLine != "" {
@@ -473,96 +471,51 @@ func renderProgressLines(progress view.ProgressSurface) []string {
 	return lines
 }
 
-// outcomePresentation is the glyph and label for one outcome kind. The lead
-// glyph types the row before its count: ➕/⏭️ normal, 🗑️ removed, ⏳ pending
-// (transient, will retry), 📏 skipped (deliberate policy), ⚠️ error.
-type outcomePresentation struct {
-	glyph string
-	label string
-}
-
-// outcomeKindPresentation is the one place a semantic kind maps to its glyph
-// and label. Every surface (text, TUI, the wire breakdown rendered back) reads
-// it, so the vocabulary cannot diverge.
-var outcomeKindPresentation = map[view.OutcomeKind]outcomePresentation{
-	view.KindEmbedded:   {glyph: "➕", label: "embedded"},
-	view.KindUnchanged:  {glyph: "⏭️", label: "unchanged"},
-	view.KindRemoved:    {glyph: "🗑️", label: "removed"},
-	view.KindPending:    {glyph: "⏳", label: "pending, not sent yet"},
-	view.KindOversize:   {glyph: "📏", label: "skipped, too large"},
-	view.KindUnreadable: {glyph: "⚠️", label: "error, unreadable"},
-	view.KindAdded:      {glyph: "➕", label: "added"},
-	view.KindReused:     {glyph: "♻️", label: "reused"},
-}
-
-// BreakdownLines formats the shared file-and-chunk outcome tree into plain
-// lines. It is the one formatter for the breakdown, called by every status
-// surface (compact job views, status templates, and the TUI), so a tree can
-// never read differently across commands. Lines are unindented so the block is
-// identical wherever it is placed. The file header renders only when there is
-// measured scope; the chunk header only when there is chunk activity.
+// BreakdownLines formats the shared file and chunk counts as plain fields.
 //
-// The chunk header names what the run did with the chunks rather than how
-// settled the number is or where the chunks ended up. The same breakdown
-// renders for a running job, whose collection count is still rising, and for a
-// finished one, whose count is final, and the wire form the TUI rebuilds from
-// carries no liveness flag. "total" overclaimed finality on the running half
-// and "counted so far" hedged a settled number on the ended half. "indexed"
-// then claimed the chunks are in the collection, which is false for a first
-// build that failed or hit an admission halt: cleanupHaltedStaging drops the
-// staging collection while the counters stay on the job record, so the chunks
-// exist nowhere. "processed" is the one word true in all four states, it makes
-// no claim about the collection, and it matches the file header above it.
+// It omits groups when there is no measured scope. The same fields describe
+// active and finished jobs because they count processed items.
+//
+// Example:
+//
+//	chunks_processed=12
+//	chunks_embedded=0
+//	chunks_reused=12
 func BreakdownLines(breakdown view.OutcomeBreakdown) []string {
 	lines := make([]string, 0, 8)
 	if len(breakdown.FileRows) > 0 {
 		lines = append(
 			lines,
-			fmt.Sprintf(
-				"📄 %s of %s %s processed",
-				formatCountString(breakdown.Processed),
-				formatCountString(breakdown.ScopeTotal),
-				breakdown.ScopeLabel,
-			),
+			countField("files_processed", breakdown.Processed),
+			countField("files_total", breakdown.ScopeTotal),
+			"file_scope="+breakdown.ScopeLabel,
 		)
-		lines = append(lines, renderOutcomeRows(breakdown.FileRows)...)
+		lines = appendOutcomeFields(lines, "files_", breakdown.FileRows)
 	}
 
 	if len(breakdown.ChunkRows) > 0 {
-		lines = append(
-			lines,
-			fmt.Sprintf("🧩 %s chunks processed", formatCountString(breakdown.ChunksTotal)),
-		)
-		lines = append(lines, renderOutcomeRows(breakdown.ChunkRows)...)
+		lines = append(lines, countField("chunks_processed", breakdown.ChunksTotal))
+		lines = appendOutcomeFields(lines, "chunks_", breakdown.ChunkRows)
 	}
 
 	return lines
 }
 
-// renderOutcomeRows draws each child row under its tree connector: ├─ for every
-// row except the last, which gets └─. The glyph and label come from the kind.
-func renderOutcomeRows(rows []view.OutcomeRow) []string {
-	out := make([]string, 0, len(rows))
-	for index, row := range rows {
-		connector := "├─"
-		if index == len(rows)-1 {
-			connector = "└─"
+func appendOutcomeFields(lines []string, prefix string, rows []view.OutcomeRow) []string {
+	for _, row := range rows {
+		kind := row.Kind()
+		if kind == view.KindAdded {
+			kind = view.KindEmbedded
 		}
 
-		pres := outcomeKindPresentation[row.Kind()]
-		out = append(
-			out,
-			fmt.Sprintf(
-				"%s %s %s %s",
-				connector,
-				pres.glyph,
-				formatCountString(row.Count()),
-				pres.label,
-			),
-		)
+		lines = append(lines, countField(prefix+string(kind), row.Count()))
 	}
 
-	return out
+	return lines
+}
+
+func countField(name string, count int32) string {
+	return name + "=" + strconv.FormatInt(int64(count), 10)
 }
 
 func renderTimingLines(timing view.TimingView) []string {
@@ -581,10 +534,8 @@ func renderTimingLines(timing view.TimingView) []string {
 	return lines
 }
 
-// jobListDivider is the thin rule drawn between consecutive jobs in the human
-// `job list` output. It is a bare box-drawing dash, not the ├─/└─ tree
-// connectors, so it stays clear of the breakdown vocabulary guard.
-var jobListDivider = strings.Repeat("─", 40)
+// jobListDivider separates consecutive jobs in the human job list.
+var jobListDivider = strings.Repeat("-", 40)
 
 // appendJobEntries appends each job block, separating consecutive blocks with a
 // blank line, the divider, and a blank line. The separator sits only between
@@ -669,7 +620,7 @@ func renderJobListEntry(entry view.JobEntryView) []string {
 	// detail block above prints the bare figure under its own "Run progress" key.
 	lines := []string{
 		fmt.Sprintf(
-			"- %s [%s · %s] %s %s",
+			"- %s [%s, %s] %s %s",
 			entry.ID,
 			entry.Surface.StateLabel,
 			entry.Progress.PercentScopeLabel,
@@ -692,33 +643,6 @@ func renderJobListEntry(entry view.JobEntryView) []string {
 	}
 
 	return lines
-}
-
-// formatCountString is the render-side alias for thousands formatting; the
-// value arrives pre-resolved, only the digit grouping happens here.
-func formatCountString(value int32) string {
-	digits := strconv.FormatInt(int64(value), 10)
-	if len(digits) <= 3 {
-		return digits
-	}
-
-	var out strings.Builder
-	lead := len(digits) % 3
-	if lead > 0 {
-		out.WriteString(digits[:lead])
-		if len(digits) > lead {
-			out.WriteString(",")
-		}
-	}
-
-	for i := lead; i < len(digits); i += 3 {
-		out.WriteString(digits[i : i+3])
-		if i+3 < len(digits) {
-			out.WriteString(",")
-		}
-	}
-
-	return out.String()
 }
 
 func renderDoctor(doctor view.DoctorView) string {

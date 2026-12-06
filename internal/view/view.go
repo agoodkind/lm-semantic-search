@@ -454,8 +454,15 @@ type ProgressSurface struct {
 	// for an active run, so a single large item shows a bounded denominator while
 	// it embeds. Empty for a terminal entry or before any batch.
 	BatchLine string
-	// ReuseLine reports the counted sources for reused chunks.
-	ReuseLine string
+	// ReuseCounts attributes reused chunks to the lookup that supplied them.
+	ReuseCounts ReuseCounts
+}
+
+// ReuseCounts contains the source breakdown for reused chunks.
+type ReuseCounts struct {
+	Catalog      int32
+	MainCheckout int32
+	Other        int32
 }
 
 // TimingView is the resolved timing block for a job.

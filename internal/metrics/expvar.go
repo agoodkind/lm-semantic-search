@@ -49,6 +49,7 @@ func publish() {
 		expvarPrefix+"embed_chunks_reused_total",
 		counterVar{value: &embedChunksReusedTotal},
 	)
+	publishReuseCounters()
 	expvar.Publish(
 		expvarPrefix+"embed_inputs_refused_empty",
 		counterVar{value: &embedInputsRefusedEmpty},

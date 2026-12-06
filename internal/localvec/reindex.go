@@ -281,7 +281,11 @@ func (store *Store) embedRows(
 	// moves on this backend too. Without it a status read shows
 	// embed_chunks_reused_total at zero while the job's own chunks_reused rises,
 	// and the two numbers on one screen contradict each other.
-	metrics.ChunksReused(result.reused)
+	metrics.ChunksReusedBySource(
+		result.reused,
+		result.reuseSources.Catalog,
+		result.reuseSources.MainCheckout,
+	)
 
 	if len(missChunks) > 0 {
 		// EmbedChunksSplittingOversize re-splits and retries any chunk the endpoint

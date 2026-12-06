@@ -73,6 +73,9 @@ of the first two sources. The job's total still counts all reused chunks.
 The daemon counts the lookup that supplied each vector, even when another
 lookup could have supplied the same vector.
 
+`lms status --once` reports the reuse counts since the daemon started.
+The activity rows report the counts so far for each active job.
+
 ## Milvus embedding lookup
 
 Each step passes only chunks that still need an embedding to the next step.
