@@ -100,11 +100,8 @@ func (manager *Manager) RepairMissingCollections(ctx context.Context) {
 func (manager *Manager) cleanRemovedWorktrees(ctx context.Context, cleanups []string) {
 	cleaned := make([]string, 0, len(cleanups))
 	for _, canonicalPath := range cleanups {
-		if _, clearErr := manager.ClearIndex(
-			ctx,
-			canonicalPath,
-			model.ClientInfo{Name: "daemon-worktree-cleanup", PID: 0},
-		); clearErr != nil {
+		clearedCodebase, clearErr := manager.clearIndex(ctx, canonicalPath, true)
+		if clearErr != nil {
 			slog.WarnContext(
 				ctx,
 				"auto-clean of removed worktree failed",
@@ -116,7 +113,9 @@ func (manager *Manager) cleanRemovedWorktrees(ctx context.Context, cleanups []st
 			continue
 		}
 
-		cleaned = append(cleaned, canonicalPath)
+		if clearedCodebase.ID != "" {
+			cleaned = append(cleaned, canonicalPath)
+		}
 	}
 
 	if len(cleaned) > 0 {
@@ -201,11 +200,9 @@ type repairOutcome struct {
 	plan    *missingCollectionRepair
 }
 
-// classifyCodebaseRepair decides the repair action for one codebase under the
-// manager lock. A missing source directory is reconciled before any collection
-// logic: a removed git worktree (git deleted its admin entry) is flagged for
-// auto-clean, and any other vanished directory is marked missing and kept since
-// it may return.
+// classifyCodebaseRepair decides the repair action under the manager lock.
+// Removed worktrees and retained directories with missing Git links are
+// candidates for cleanup. Other missing directories may return.
 func (manager *Manager) classifyCodebaseRepair(
 	codebaseID string,
 	codebase model.Codebase,
@@ -215,13 +212,11 @@ func (manager *Manager) classifyCodebaseRepair(
 		return repairOutcome{persist: false, cleanup: false, plan: nil}
 	}
 
-	if _, statErr := os.Stat(codebase.CanonicalPath); errors.Is(statErr, os.ErrNotExist) {
-		if codebase.WorktreeCommonDir != "" &&
-			!sourceDirMissing(codebase.WorktreeCommonDir) &&
-			!gitworktree.WorktreeTracked(codebase.WorktreeCommonDir, codebase.CanonicalPath) {
-			return repairOutcome{persist: false, cleanup: true, plan: nil}
-		}
+	if worktreeIndexAbandoned(codebase) {
+		return repairOutcome{persist: false, cleanup: true, plan: nil}
+	}
 
+	if _, statErr := os.Stat(codebase.CanonicalPath); errors.Is(statErr, os.ErrNotExist) {
 		if codebase.Status != model.CodebaseStatusMissing || codebase.ActiveJobID != "" {
 			codebase.Status = model.CodebaseStatusMissing
 			codebase.ActiveJobID = ""
@@ -264,6 +259,19 @@ func (manager *Manager) classifyCodebaseRepair(
 	}
 
 	return manager.reconcileCodebaseCollection(codebaseID, codebase, collectionSet)
+}
+
+func worktreeIndexAbandoned(codebase model.Codebase) bool {
+	commonDir := codebase.WorktreeCommonDir
+	if commonDir == "" || sourceDirMissing(commonDir) {
+		return false
+	}
+
+	if sourceDirMissing(codebase.CanonicalPath) {
+		return !gitworktree.WorktreeTracked(commonDir, codebase.CanonicalPath)
+	}
+
+	return gitworktree.WorktreeLinkMissing(commonDir, codebase.CanonicalPath)
 }
 
 // reconcileCodebaseCollection compares a present-on-disk codebase against the

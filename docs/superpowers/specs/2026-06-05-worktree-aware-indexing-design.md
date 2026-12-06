@@ -277,8 +277,9 @@ Branch / content state:
 
 Lifecycle:
 
-16. `git worktree remove`: the directory vanishes; existing missing-path/repair
-    logic handles it; no special GC is added (matches the no-orphan-GC rule).
+16. Repair removes the index of a removed worktree. If the directory remains,
+    repair also removes the index when the unlocked Git registration points to
+    a missing `.git` file. Repair leaves the directory and its files intact.
 17. Worktree removed then recreated at the same path: same real path -> same
     collection, re-adopted and reused.
 18. After `git worktree move`, the new path is a new codebase. Discovery selects
