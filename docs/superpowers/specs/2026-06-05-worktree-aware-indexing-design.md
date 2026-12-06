@@ -32,8 +32,8 @@ failures follow:
 An agent searches a worktree and receives results for that worktree's branch.
 Each worktree has its own codebase, collection, registry record, and merkle
 snapshot. For each changed file, the build looks up chunk vectors by content
-hash in the target collection, then in one recorded source collection for
-chunks without a match. The build embeds chunks without a compatible match.
+hash in the shared vector catalog, then in the target collection and one
+recorded source collection for chunks without a match. The build embeds chunks without a compatible match.
 
 ## Locked decisions
 
@@ -42,12 +42,11 @@ chunks without a match. The build embeds chunks without a compatible match.
   merkle snapshot. Per-branch correctness and the TS shared-collection
   invariant both hold (a non-symlinked worktree path hashes identically in TS
   `path.resolve` and Go).
-- The build looks up chunk vectors for each changed file in the target
-  collection, then in one recorded source collection for chunks without a
-  match. Reuse requires equal content and a compatible embedding model and
-  vector dimension. The build embeds unmatched chunks. The build reads no
-  other sibling collection, preloads no collection, and does not read the
-  content vector catalog for a codebase in a Git repository.
+- The build looks up chunk vectors for each changed file in the shared vector
+  catalog, the target collection, and one recorded source collection, in that
+  order. Reuse requires equal content and a compatible embedding model and
+  vector dimension. The build embeds unmatched chunks. It limits collection
+  reads to those three collections.
 - A status or search read discovers an unregistered Git worktree when a sibling
   worktree is indexed or runs its first build. `discoverWorktree` registers the
   worktree in the discovered state and records a selected source.
@@ -156,18 +155,20 @@ the source build completes, fails, or is canceled. An operator's index request
 does not wait; an unrelated sibling build does not delay the target build.
 
 1. The build processes the chunks of each changed file.
-2. The build looks up vectors by content hash in the target collection.
+2. The build looks up vectors by content hash in the shared vector catalog,
+   then checks the target collection for unmatched chunks.
 3. The build looks up unmatched chunks in the recorded source collection when
    the source is usable.
 4. The build embeds chunks without a compatible match.
 
 The build reads no other sibling collection and preloads no collection. An
-unavailable source limits lookup to the target collection. Status reports
+unavailable source limits lookup to the shared catalog and target collection. Status reports
 `worktree_reuse_unavailable_reason` as `no_source_recorded`,
 `source_not_registered`, `source_not_indexed`, or
 `source_embedding_configuration_differs`. A source collection read error other
 than cancellation stops source reads without failing the build. The build
-continues with the target collection and embeds unmatched chunks.
+uses any vectors it already found in the shared catalog and target collection
+and embeds unmatched chunks.
 
 ### 3. Worktree-bounded resolution and discovery
 
@@ -230,11 +231,11 @@ Reuse source availability:
    The daemon does not index the main worktree to create a source.
 8. With several indexed siblings, discovery selects one source by sampled
    content match count first and applies the tie order above. The build reads
-   only the target collection and the recorded source collection.
+   only the shared catalog, the target collection, and the recorded source collection.
 9. A sibling with a different embedding provider, model, or dimension is
    ineligible for discovery selection. If the recorded source's configuration
    differs at job time, status reports `source_embedding_configuration_differs`
-   and the build reads only the target collection.
+   and the build reads only the shared catalog and the target collection.
 10. A second worktree on the same branch reuses matching chunk vectors when the
     first worktree is its recorded, usable source.
 
@@ -264,7 +265,7 @@ Lifecycle:
 18. After `git worktree move`, the new path is a new codebase. Discovery selects
     one source for the new path by the same source selection rules.
 19. If the removed main codebase is the worktree's recorded source, later
-    worktree builds read only the target collection. Status reports
+    worktree builds read only the shared catalog and the target collection. Status reports
     `source_not_registered`.
 
 Resolution / search:
@@ -307,7 +308,7 @@ Invariants held:
   `internal/daemon/manager_worktree.go`: worktree-bounded resolution and
   auto-on-use creation, modeled on `adoptUnregisteredCodebase`.
 - The build selects the recorded source once per job and looks up chunk vectors
-  by content hash in the target collection before querying the recorded source
+  by content hash in the shared catalog and target collection before querying the recorded source
   collection for chunks without a match.
 - `internal/daemon/render.go`: the worktree status line.
 - Tests alongside each package, plus a portability test confirming worktree

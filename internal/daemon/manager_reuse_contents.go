@@ -85,9 +85,9 @@ func (manager *Manager) contentReuseForChangedFile(
 			var loadErr error
 			switch source.ContentReuse.lookup {
 			case contentReuseLookupListedCollections:
-				loaded, loadErr = manager.semantic.LoadReuseVectorsForContentsFrom(
+				loaded, loadErr = manager.semantic.LoadReuseVectorsForContentsInCollection(
 					ctx,
-					[]string{source.CollectionName},
+					source.CollectionName,
 					chunks,
 				)
 			case contentReuseLookupStoreWide:

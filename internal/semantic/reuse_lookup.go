@@ -43,6 +43,24 @@ func (service *Service) LoadReuseVectorsForContents(
 	collectionName string,
 	chunks []model.StoredChunk,
 ) (map[string]model.ReuseVector, error) {
+	return service.loadReuseVectorsForContents(ctx, collectionName, chunks, true)
+}
+
+// LoadReuseVectorsForContentsInCollection checks the shared catalog and only the target collection.
+func (service *Service) LoadReuseVectorsForContentsInCollection(
+	ctx context.Context,
+	collectionName string,
+	chunks []model.StoredChunk,
+) (map[string]model.ReuseVector, error) {
+	return service.loadReuseVectorsForContents(ctx, collectionName, chunks, false)
+}
+
+func (service *Service) loadReuseVectorsForContents(
+	ctx context.Context,
+	collectionName string,
+	chunks []model.StoredChunk,
+	includeRegistry bool,
+) (map[string]model.ReuseVector, error) {
 	reuse := make(map[string]model.ReuseVector)
 	if !service.Available() || len(chunks) == 0 {
 		return reuse, nil
@@ -57,12 +75,14 @@ func (service *Service) LoadReuseVectorsForContents(
 		return reuse, nil
 	}
 
-	if err := service.loadCollectionReuse(
-		ctx,
-		collectionName,
-		contentsByStorageKey,
-		reuse,
-	); err != nil {
+	var err error
+	if includeRegistry {
+		err = service.loadCollectionReuse(ctx, collectionName, contentsByStorageKey, reuse)
+	} else if collectionName != "" {
+		err = service.loadRegisteredReuseSource(ctx, collectionName, true, contentsByStorageKey, reuse)
+	}
+
+	if err != nil {
 		return nil, err
 	}
 

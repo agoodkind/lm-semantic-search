@@ -32,6 +32,15 @@ func (store *Store) LoadReuseVectorsForContents(
 	return stored.reuseVectorsForKeys(wanted)
 }
 
+// LoadReuseVectorsForContentsInCollection reads the local target collection.
+func (store *Store) LoadReuseVectorsForContentsInCollection(
+	ctx context.Context,
+	collectionName string,
+	chunks []model.StoredChunk,
+) (map[string]model.ReuseVector, error) {
+	return store.LoadReuseVectorsForContentsFrom(ctx, []string{collectionName}, chunks)
+}
+
 // LoadReuseVectorsForContentsFrom reads only the listed collections in order.
 // The first collection with a matching vector supplies the vector.
 func (store *Store) LoadReuseVectorsForContentsFrom(

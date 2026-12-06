@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 const reuseLookupTestDimension = 4096
 
 type recordedReuseRequest struct {
+	Collection   string
 	Filter       string
 	OutputFields []string
 	IDs          []string
@@ -56,6 +58,7 @@ type reuseLookupServer struct {
 		error,
 	)
 	describeCalls        atomic.Int32
+	catalogPresent       bool
 	catalogDescribeCalls atomic.Int32
 	mutationCalls        atomic.Int32
 	schemaMutationCalls  atomic.Int32
@@ -107,9 +110,13 @@ func (server *reuseLookupServer) DescribeCollection(
 	_ context.Context,
 	request *milvuspb.DescribeCollectionRequest,
 ) (*milvuspb.DescribeCollectionResponse, error) {
+	primaryKey := idFieldName
 	if strings.HasPrefix(request.GetCollectionName(), reuseCatalogCollectionPrefix) {
 		server.catalogDescribeCalls.Add(1)
+		primaryKey = reuseCatalogRowKeyFieldName
+	}
 
+	if primaryKey == reuseCatalogRowKeyFieldName && !server.catalogPresent {
 		return &milvuspb.DescribeCollectionResponse{
 			Status: &commonpb.Status{
 				ErrorCode: commonpb.ErrorCode_CollectionNotExists,
@@ -128,7 +135,7 @@ func (server *reuseLookupServer) DescribeCollection(
 		CollectionName: request.GetCollectionName(),
 		Schema: &schemapb.CollectionSchema{
 			Fields: []*schemapb.FieldSchema{
-				{Name: idFieldName, DataType: schemapb.DataType_VarChar, IsPrimaryKey: true},
+				{Name: primaryKey, DataType: schemapb.DataType_VarChar, IsPrimaryKey: true},
 				{Name: contentFieldName, DataType: schemapb.DataType_VarChar},
 				{Name: contentHashFieldName, DataType: schemapb.DataType_VarChar, Nullable: true},
 				{
@@ -151,13 +158,14 @@ func (server *reuseLookupServer) DescribeCollection(
 	}, nil
 }
 
-func (*reuseLookupServer) HasCollection(
+func (server *reuseLookupServer) HasCollection(
 	_ context.Context,
 	request *milvuspb.HasCollectionRequest,
 ) (*milvuspb.BoolResponse, error) {
 	return &milvuspb.BoolResponse{
 		Status: reuseLookupSuccessStatus(),
-		Value:  !strings.HasPrefix(request.GetCollectionName(), reuseCatalogCollectionPrefix),
+		Value: server.catalogPresent ||
+			!strings.HasPrefix(request.GetCollectionName(), reuseCatalogCollectionPrefix),
 	}, nil
 }
 
@@ -238,10 +246,14 @@ func (server *reuseLookupServer) Query(
 	request *milvuspb.QueryRequest,
 ) (*milvuspb.QueryResults, error) {
 	ids := reuseLookupRequestIDs(request.GetExpr())
+	if strings.HasPrefix(request.GetCollectionName(), reuseCatalogCollectionPrefix) {
+		ids = reuseLookupFilterValues(request.GetExpr(), reuseCatalogRowKeyFieldName)
+	}
 	server.mutex.Lock()
 	server.requests = append(
 		server.requests,
 		recordedReuseRequest{
+			Collection:   request.GetCollectionName(),
 			Filter:       request.GetExpr(),
 			OutputFields: slices.Clone(request.GetOutputFields()),
 			IDs:          ids,
@@ -447,13 +459,13 @@ func reuseLookupQueryResults(outputFields []string, rows []reuseLookupRow) *milv
 	fields := make([]*schemapb.FieldData, 0, len(outputFields))
 	for _, outputField := range outputFields {
 		switch outputField {
-		case idFieldName:
+		case idFieldName, reuseCatalogRowKeyFieldName:
 			ids := make([]string, 0, len(rows))
 			for _, row := range rows {
 				ids = append(ids, row.id)
 			}
 
-			fields = append(fields, column.NewColumnVarChar(idFieldName, ids).FieldData())
+			fields = append(fields, column.NewColumnVarChar(outputField, ids).FieldData())
 		case contentFieldName:
 			contents := make([]string, 0, len(rows))
 			for _, row := range rows {
@@ -1003,6 +1015,58 @@ func TestReuseReadErrorHasNoSideEffects(t *testing.T) {
 				}
 			},
 		)
+	}
+}
+
+func TestBoundedContentReuseReadsCatalogAndTarget(t *testing.T) {
+	const (
+		catalogContent = "catalog content"
+		targetContent  = "target content"
+		target         = "reuse_source"
+		modelName      = "current-model"
+	)
+
+	catalogVector := make([]float32, reuseLookupTestDimension)
+	catalogVector[0] = 1
+	targetVector := make([]float32, reuseLookupTestDimension)
+	targetVector[0] = 2
+	service, server, _ := newPublicReuseLookupTestService(
+		t,
+		[]reuseLookupRow{
+			{id: reuseCatalogRowKey(contentHash(catalogContent), modelName), vector: catalogVector},
+			{
+				id:             "target-row",
+				content:        targetContent,
+				contentHash:    ptr(contentHash(targetContent)),
+				embeddingModel: ptr(modelName),
+				vector:         targetVector,
+			},
+		},
+	)
+	server.catalogPresent = true
+	service.cfg.RegistryPath = filepath.Join(t.TempDir(), "missing-registry.json")
+
+	reuse, err := service.LoadReuseVectorsForContentsInCollection(
+		context.Background(),
+		target,
+		[]model.StoredChunk{{Content: catalogContent}, {Content: targetContent}, {Content: "unmatched"}},
+	)
+	if err != nil {
+		t.Fatalf("load reuse from the catalog and target: %v", err)
+	}
+
+	if len(reuse) != 2 ||
+		!slices.Equal(reuse[contentVectorKey(catalogContent)].Vector, catalogVector) ||
+		!slices.Equal(reuse[contentVectorKey(targetContent)].Vector, targetVector) {
+		t.Fatalf("want vectors from the catalog and target, got %d matches", len(reuse))
+	}
+
+	catalog := reuseCatalogCollectionName(service.cfg, reuseLookupTestDimension)
+	requests, _ := server.snapshot()
+	for _, request := range requests {
+		if request.Collection != catalog && request.Collection != target {
+			t.Fatalf("read unexpected collection %q", request.Collection)
+		}
 	}
 }
 
