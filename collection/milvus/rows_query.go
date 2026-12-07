@@ -167,7 +167,18 @@ func storedRowsFromResultSet(
 	rows := make([]collection.StoredRow, 0, resultSet.ResultCount)
 	for i := range resultSet.ResultCount {
 		row := collection.StoredRow{
-			Scalars: make(map[string]collection.ScalarCell, len(request.Declaration.Scalars)),
+			ID:                "",
+			RelativePath:      "",
+			Content:           "",
+			SplitPart:         0,
+			SplitPartRecorded: false,
+			EmbeddingModel:    "",
+			ContentHash:       "",
+			Vector:            nil,
+			Scalars: make(
+				map[string]collection.ScalarCell,
+				len(request.Declaration.Scalars),
+			),
 		}
 		var err error
 		if row.ID, err = idColumn.GetAsString(i); err != nil {

@@ -286,17 +286,20 @@ func installService(daemonPath string, stdout io.Writer) error {
 		err = selfupdate.InstallLaunchdService(selfupdate.LaunchdServiceOptions{
 			Label:       launchdLabel,
 			ProgramPath: daemonPath,
+			Arguments:   nil,
 			PlistPath:   filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist"),
 			LogPath:     filepath.Join(home, "Library", "Logs", launchdLogName),
 			Environment: environment,
 			RunAtLoad:   true,
 			KeepAlive:   true,
+			Domain:      "",
 			Stdout:      stdout,
 		})
 	case operatingSystemLinux:
 		err = selfupdate.InstallSystemdUserService(selfupdate.SystemdUserServiceOptions{
 			Unit:          systemdUnit,
 			ProgramPath:   daemonPath,
+			Arguments:     nil,
 			UnitPath:      filepath.Join(home, ".config", "systemd", "user", systemdUnit),
 			Description:   systemdDescription,
 			Documentation: repositoryURL,
