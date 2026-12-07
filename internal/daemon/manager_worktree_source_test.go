@@ -89,8 +89,10 @@ func runSourceTestGit(t *testing.T, directory string, arguments ...string) {
 		"git",
 		append([]string{"-C", directory}, arguments...)...,
 	)
+	// Use an empty global Git configuration for temporary repositories.
 	command.Env = append(
 		os.Environ(),
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_AUTHOR_NAME=source-test",
 		"GIT_AUTHOR_EMAIL=source-test@example.invalid",
 		"GIT_COMMITTER_NAME=source-test",

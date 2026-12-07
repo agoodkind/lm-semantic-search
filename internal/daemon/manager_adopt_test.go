@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"goodkind.io/lm-semantic-search/internal/model"
 	"goodkind.io/lm-semantic-search/internal/store"
@@ -47,6 +48,7 @@ func (hook *recordingLifecycleHook) wasAdded(id string) bool {
 // first-class codebase with a stable id, rather than synthesized per call.
 func TestGetIndexAdoptsUnregisteredCollection(t *testing.T) {
 	manager, _ := newTestManagerWithCap(t, 2)
+	manager.deferredBuildDelay = time.Millisecond
 	manager.semantic = &fakeSemantic{reindex: nil, copyChunks: nil}
 	hook := &recordingLifecycleHook{mu: sync.Mutex{}, added: nil}
 	manager.SetCodebaseLifecycleHook(hook)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	grpcretry "github.com/grpc-ecosystem/go-grpc-middleware/retry"
 	"github.com/milvus-io/milvus-proto/go-api/v3/commonpb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v3/schemapb"
@@ -576,6 +577,9 @@ func newReuseLookupTestService(t *testing.T, rows []reuseLookupRow) (*Service, *
 		&milvusclient.ClientConfig{
 			TelemetryConfig: &milvusclient.TelemetryConfig{Enabled: false},
 			Address:         listener.Addr().String(),
+			DialOptions: []grpc.DialOption{
+				grpc.WithDefaultCallOptions(grpcretry.WithMax(0)),
+			},
 		},
 	)
 	if err != nil {

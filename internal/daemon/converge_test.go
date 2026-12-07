@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"goodkind.io/lm-semantic-search/internal/adapterr"
@@ -1306,114 +1307,132 @@ func TestCompletedWatcherConvergeKeepsDegradedDependency(t *testing.T) {
 }
 
 func TestConvergeViaWatcherHeartbeatsSlowPresentPathWithoutDuplicateProgressJournal(t *testing.T) {
-	manager, cfg, repoPath := newTestManager(t)
-	codebase := seedConvergeCodebase(t, manager, repoPath)
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			manager, cfg, repoPath := newTestManager(t)
+			codebase := seedConvergeCodebase(t, manager, repoPath)
 
-	const pathCount = 256
+			const pathCount = 256
 
-	paths := make([]string, 0, pathCount)
-	for index := 0; index < pathCount; index++ {
-		relativePath := fmt.Sprintf("present/%03d.go", index)
-		absolutePath := filepath.Join(repoPath, relativePath)
-		if err := os.MkdirAll(filepath.Dir(absolutePath), 0o700); err != nil {
-			t.Fatalf("create source directory: %v", err)
-		}
+			paths := make([]string, 0, pathCount)
+			for index := 0; index < pathCount; index++ {
+				relativePath := fmt.Sprintf("present/%03d.go", index)
+				absolutePath := filepath.Join(repoPath, relativePath)
+				if err := os.MkdirAll(filepath.Dir(absolutePath), 0o700); err != nil {
+					t.Fatalf("create source directory: %v", err)
+				}
 
-		if err := os.WriteFile(absolutePath, []byte("package present\n"), 0o600); err != nil {
-			t.Fatalf("write %s: %v", relativePath, err)
-		}
+				if err := os.WriteFile(
+					absolutePath,
+					[]byte("package present\n"),
+					0o600,
+				); err != nil {
+					t.Fatalf("write %s: %v", relativePath, err)
+				}
 
-		paths = append(paths, relativePath)
-	}
+				paths = append(paths, relativePath)
+			}
 
-	manager.runner = fakeRunner{
-		indexOne: func(_ context.Context, _ string, relativePath string, _ model.IndexConfig) (
-			indexer.OneFileResult,
-			error,
-		) {
-			return indexer.OneFileResult{
-				Chunks: []model.StoredChunk{
-					{
-						Content:      "package present\n",
-						RelativePath: relativePath,
-						StartLine:    1,
-						EndLine:      1,
-					},
+			manager.runner = fakeRunner{
+				indexOne: func(
+					_ context.Context,
+					_ string,
+					relativePath string,
+					_ model.IndexConfig,
+				) (
+					indexer.OneFileResult,
+					error,
+				) {
+					return indexer.OneFileResult{
+						Chunks: []model.StoredChunk{
+							{
+								Content:      "package present\n",
+								RelativePath: relativePath,
+								StartLine:    1,
+								EndLine:      1,
+							},
+						},
+						FileHash: "hash-" + relativePath,
+					}, nil
 				},
-				FileHash: "hash-" + relativePath,
-			}, nil
-		},
-	}
+			}
 
-	var reindexCalls atomic.Int32
-	var progressUpdatedAt time.Time
-	var progressHeartbeatAt time.Time
-	manager.semantic = &fakeSemantic{
-		reindex: func(context.Context, string, []model.StoredChunk, []string) error {
-			call := reindexCalls.Add(1)
+			var reindexCalls atomic.Int32
+			var progressUpdatedAt time.Time
+			var progressHeartbeatAt time.Time
+			manager.semantic = &fakeSemantic{
+				reindex: func(context.Context, string, []model.StoredChunk, []string) error {
+					call := reindexCalls.Add(1)
+					jobs := manager.ListJobs(codebase.ID)
+					if len(jobs) != 1 {
+						t.Fatalf("ListJobs returned %d jobs during converge, want 1", len(jobs))
+					}
+
+					job := jobs[0]
+					switch call {
+					case 1:
+						if job.Progress.FilesProcessed != 0 {
+							t.Fatalf(
+								"progress before the first path finishes = %d, want 0",
+								job.Progress.FilesProcessed,
+							)
+						}
+
+						progressUpdatedAt = job.UpdatedAt
+						progressHeartbeatAt = job.Progress.HeartbeatAt
+						time.Sleep(1100 * time.Millisecond)
+					case 2:
+						if job.Progress.FilesProcessed != 1 {
+							t.Fatalf(
+								"progress after the first path finishes = %d, want 1",
+								job.Progress.FilesProcessed,
+							)
+						}
+
+						if !job.UpdatedAt.After(progressUpdatedAt) {
+							t.Fatalf(
+								"UpdatedAt = %s, want after %s",
+								job.UpdatedAt,
+								progressUpdatedAt,
+							)
+						}
+
+						if !job.Progress.HeartbeatAt.After(progressHeartbeatAt) {
+							t.Fatalf(
+								"HeartbeatAt = %s, want after %s",
+								job.Progress.HeartbeatAt,
+								progressHeartbeatAt,
+							)
+						}
+					}
+
+					return nil
+				},
+			}
+
+			syncer := NewBackgroundSync(cfg, manager)
+			syncer.convergeViaWatcher(context.Background(), codebase.ID, paths)
+			if got := reindexCalls.Load(); got != pathCount {
+				t.Fatalf("Reindex calls = %d, want %d", got, pathCount)
+			}
+
 			jobs := manager.ListJobs(codebase.ID)
-			if len(jobs) != 1 {
-				t.Fatalf("ListJobs returned %d jobs during converge, want 1", len(jobs))
+			if len(jobs) != 1 || jobs[0].State != model.JobStateCompleted {
+				t.Fatalf("completed watcher jobs = %+v, want one completed job", jobs)
 			}
 
-			job := jobs[0]
-			switch call {
-			case 1:
-				if job.Progress.FilesProcessed != 0 {
-					t.Fatalf(
-						"progress before the first path finishes = %d, want 0",
-						job.Progress.FilesProcessed,
-					)
-				}
-
-				progressUpdatedAt = job.UpdatedAt
-				progressHeartbeatAt = job.Progress.HeartbeatAt
-				time.Sleep(1100 * time.Millisecond)
-			case 2:
-				if job.Progress.FilesProcessed != 1 {
-					t.Fatalf(
-						"progress after the first path finishes = %d, want 1",
-						job.Progress.FilesProcessed,
-					)
-				}
-
-				if !job.UpdatedAt.After(progressUpdatedAt) {
-					t.Fatalf("UpdatedAt = %s, want after %s", job.UpdatedAt, progressUpdatedAt)
-				}
-
-				if !job.Progress.HeartbeatAt.After(progressHeartbeatAt) {
-					t.Fatalf(
-						"HeartbeatAt = %s, want after %s",
-						job.Progress.HeartbeatAt,
-						progressHeartbeatAt,
-					)
-				}
+			manager.closeJobJournal()
+			journal, err := os.ReadFile(cfg.JobsPath)
+			if err != nil {
+				t.Fatalf("ReadFile jobs journal: %v", err)
 			}
 
-			return nil
+			if got := bytes.Count(journal, []byte(`"event":"job_progress"`)); got != 1 {
+				t.Fatalf("job_progress events = %d, want 1 despite the heartbeat", got)
+			}
 		},
-	}
-
-	syncer := NewBackgroundSync(cfg, manager)
-	syncer.convergeViaWatcher(context.Background(), codebase.ID, paths)
-	if got := reindexCalls.Load(); got != pathCount {
-		t.Fatalf("Reindex calls = %d, want %d", got, pathCount)
-	}
-
-	jobs := manager.ListJobs(codebase.ID)
-	if len(jobs) != 1 || jobs[0].State != model.JobStateCompleted {
-		t.Fatalf("completed watcher jobs = %+v, want one completed job", jobs)
-	}
-
-	manager.closeJobJournal()
-	journal, err := os.ReadFile(cfg.JobsPath)
-	if err != nil {
-		t.Fatalf("ReadFile jobs journal: %v", err)
-	}
-
-	if got := bytes.Count(journal, []byte(`"event":"job_progress"`)); got != 1 {
-		t.Fatalf("job_progress events = %d, want 1 despite the heartbeat", got)
-	}
+	)
 }
 
 func TestConvergeViaWatcherCompletesRetainedMissingProgress(t *testing.T) {

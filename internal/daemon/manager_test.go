@@ -2093,6 +2093,7 @@ func newTestManager(t *testing.T) (*Manager, config.Config, string) {
 			t.Errorf("cancelAndWaitForJobs: %v", err)
 		}
 
+		manager.jobScheduler.Close()
 		manager.CloseGraphEngines()
 	})
 

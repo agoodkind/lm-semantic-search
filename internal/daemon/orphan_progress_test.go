@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"goodkind.io/lm-semantic-search/internal/clock"
@@ -354,199 +355,220 @@ func TestRunJobKeepsFirstBuildQueuedWhenRunningStateCannotPersist(t *testing.T) 
 }
 
 func TestRunJobAsyncRetriesRunningStatePersistence(t *testing.T) {
-	manager, _, repoPath := newTestManager(t)
-	job := newQueuedJob(
-		"cb-run-persistence-retry",
-		repoPath,
-		repoPath,
-		testClientInfo(),
-		string(jobOperationIndex),
-		false,
-		defaultIndexConfig(),
-		emptyAdmissionBudget,
-		clock.Now(),
-	)
-	manager.mu.Lock()
-	manager.codebases[job.CodebaseID] = model.Codebase{
-		ID:              job.CodebaseID,
-		CanonicalPath:   repoPath,
-		Status:          model.CodebaseStatusPending,
-		ActiveJobID:     job.ID,
-		EffectiveConfig: job.Config,
-	}
-	manager.jobs[job.ID] = job
-	if err := manager.saveLocked(); err != nil {
-		manager.mu.Unlock()
-		t.Fatalf("saveLocked returned error: %v", err)
-	}
-
-	manager.mu.Unlock()
-	manager.jobJournal.close()
-	manager.jobJournal = nil
-	originalAppend := manager.appendJobEvent
-	var runningEvents atomic.Int32
-	retried := make(chan struct{})
-	manager.appendJobEvent = func(path string, event model.JobEvent) error {
-		if event.Event == "job_running" {
-			if runningEvents.Add(1) == 1 {
-				return errors.New("journal temporarily unavailable")
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			manager, _, repoPath := newTestManager(t)
+			job := newQueuedJob(
+				"cb-run-persistence-retry",
+				repoPath,
+				repoPath,
+				testClientInfo(),
+				string(jobOperationIndex),
+				false,
+				defaultIndexConfig(),
+				emptyAdmissionBudget,
+				clock.Now(),
+			)
+			manager.mu.Lock()
+			manager.codebases[job.CodebaseID] = model.Codebase{
+				ID:              job.CodebaseID,
+				CanonicalPath:   repoPath,
+				Status:          model.CodebaseStatusPending,
+				ActiveJobID:     job.ID,
+				EffectiveConfig: job.Config,
 			}
+			manager.jobs[job.ID] = job
+			if err := manager.saveLocked(); err != nil {
+				manager.mu.Unlock()
+				t.Fatalf("saveLocked returned error: %v", err)
+			}
+
+			manager.mu.Unlock()
+			manager.jobJournal.close()
+			manager.jobJournal = nil
+			originalAppend := manager.appendJobEvent
+			var runningEvents atomic.Int32
+			retried := make(chan struct{})
+			manager.appendJobEvent = func(path string, event model.JobEvent) error {
+				if event.Event == "job_running" {
+					if runningEvents.Add(1) == 1 {
+						return errors.New("journal temporarily unavailable")
+					}
+
+					select {
+					case <-retried:
+					default:
+						close(retried)
+					}
+				}
+
+				return originalAppend(path, event)
+			}
+			enteredBackend := make(chan struct{})
+			manager.runner = fakeRunner{
+				indexOne: func(ctx context.Context, _ string, _ string, _ model.IndexConfig) (
+					indexer.OneFileResult,
+					error,
+				) {
+					select {
+					case <-enteredBackend:
+					default:
+						close(enteredBackend)
+					}
+
+					<-ctx.Done()
+
+					return indexer.OneFileResult{}, ctx.Err()
+				},
+			}
+			manager.runJobAsync(context.Background(), job.ID)
+			manager.mu.Lock()
+			done := manager.done[job.ID]
+			manager.mu.Unlock()
+			defer func() {
+				manager.mu.Lock()
+				stop := manager.cancels[job.ID]
+				manager.mu.Unlock()
+				if stop != nil {
+					stop()
+				}
+			}()
 
 			select {
 			case <-retried:
-			default:
-				close(retried)
+			case <-time.After(3 * time.Second):
+				t.Fatal("runJobAsync did not retry running-state persistence")
 			}
-		}
 
-		return originalAppend(path, event)
-	}
-	enteredBackend := make(chan struct{})
-	manager.runner = fakeRunner{
-		indexOne: func(ctx context.Context, _ string, _ string, _ model.IndexConfig) (
-			indexer.OneFileResult,
-			error,
-		) {
 			select {
 			case <-enteredBackend:
-			default:
-				close(enteredBackend)
+			case <-time.After(3 * time.Second):
+				t.Fatal("retried job did not reach the backend")
 			}
 
-			<-ctx.Done()
+			manager.mu.Lock()
+			stop := manager.cancels[job.ID]
+			manager.mu.Unlock()
+			if stop == nil {
+				t.Fatal("retried job had no cancellation handle")
+			}
 
-			return indexer.OneFileResult{}, ctx.Err()
-		},
-	}
-	manager.runJobAsync(context.Background(), job.ID)
-	manager.mu.Lock()
-	done := manager.done[job.ID]
-	manager.mu.Unlock()
-	defer func() {
-		manager.mu.Lock()
-		stop := manager.cancels[job.ID]
-		manager.mu.Unlock()
-		if stop != nil {
 			stop()
-		}
-	}()
-
-	select {
-	case <-retried:
-	case <-time.After(3 * time.Second):
-		t.Fatal("runJobAsync did not retry running-state persistence")
-	}
-
-	select {
-	case <-enteredBackend:
-	case <-time.After(3 * time.Second):
-		t.Fatal("retried job did not reach the backend")
-	}
-
-	manager.mu.Lock()
-	stop := manager.cancels[job.ID]
-	manager.mu.Unlock()
-	if stop == nil {
-		t.Fatal("retried job had no cancellation handle")
-	}
-
-	stop()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("retried job did not stop after cancellation")
-	}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("retried job did not stop after cancellation")
+			}
+		},
+	)
 }
 
 func TestRunJobAsyncStopsAfterPersistentRunningStateFailure(t *testing.T) {
-	manager, _, repoPath := newTestManager(t)
-	job := newQueuedJob(
-		"cb-run-persistence-exhausted",
-		repoPath,
-		repoPath,
-		testClientInfo(),
-		string(jobOperationIndex),
-		false,
-		defaultIndexConfig(),
-		emptyAdmissionBudget,
-		clock.Now(),
-	)
-	manager.mu.Lock()
-	manager.codebases[job.CodebaseID] = model.Codebase{
-		ID:              job.CodebaseID,
-		CanonicalPath:   repoPath,
-		Status:          model.CodebaseStatusPending,
-		ActiveJobID:     job.ID,
-		EffectiveConfig: job.Config,
-	}
-	manager.jobs[job.ID] = job
-	if err := manager.saveLocked(); err != nil {
-		manager.mu.Unlock()
-		t.Fatalf("saveLocked returned error: %v", err)
-	}
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			manager, _, repoPath := newTestManager(t)
+			job := newQueuedJob(
+				"cb-run-persistence-exhausted",
+				repoPath,
+				repoPath,
+				testClientInfo(),
+				string(jobOperationIndex),
+				false,
+				defaultIndexConfig(),
+				emptyAdmissionBudget,
+				clock.Now(),
+			)
+			manager.mu.Lock()
+			manager.codebases[job.CodebaseID] = model.Codebase{
+				ID:              job.CodebaseID,
+				CanonicalPath:   repoPath,
+				Status:          model.CodebaseStatusPending,
+				ActiveJobID:     job.ID,
+				EffectiveConfig: job.Config,
+			}
+			manager.jobs[job.ID] = job
+			if err := manager.saveLocked(); err != nil {
+				manager.mu.Unlock()
+				t.Fatalf("saveLocked returned error: %v", err)
+			}
 
-	manager.mu.Unlock()
-	manager.jobJournal.close()
-	manager.jobJournal = nil
-	var runningEvents atomic.Int32
-	manager.appendJobEvent = func(_ string, event model.JobEvent) error {
-		if event.Event == "job_running" {
-			runningEvents.Add(1)
-			return errors.New("journal unavailable")
-		}
+			manager.mu.Unlock()
+			manager.jobJournal.close()
+			manager.jobJournal = nil
+			var runningEvents atomic.Int32
+			manager.appendJobEvent = func(_ string, event model.JobEvent) error {
+				if event.Event == "job_running" {
+					runningEvents.Add(1)
+					return errors.New("journal unavailable")
+				}
 
-		return nil
-	}
-	backendCalled := false
-	manager.runner = fakeRunner{
-		index: func(context.Context, string, model.IndexConfig, func(indexer.Progress)) (
-			indexer.Result,
-			error,
-		) {
-			backendCalled = true
-			return indexer.Result{}, nil
+				return nil
+			}
+			backendCalled := false
+			manager.runner = fakeRunner{
+				index: func(context.Context, string, model.IndexConfig, func(indexer.Progress)) (
+					indexer.Result,
+					error,
+				) {
+					backendCalled = true
+					return indexer.Result{}, nil
+				},
+			}
+
+			manager.runJobAsync(context.Background(), job.ID)
+			manager.mu.Lock()
+			done := manager.done[job.ID]
+			manager.mu.Unlock()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("runJobAsync did not stop after persistent running-state failure")
+			}
+
+			if backendCalled {
+				t.Fatal("persistently failing job reached the backend")
+			}
+
+			if got := runningEvents.Load(); got != jobStartRetryAttempts {
+				t.Fatalf("job_running attempts = %d, want %d", got, jobStartRetryAttempts)
+			}
+
+			gotJob, found := manager.GetJob(job.ID)
+			if !found || gotJob.State != model.JobStateCancelled {
+				t.Fatalf(
+					"job after exhausted retries = %+v found=%v, want cancelled",
+					gotJob,
+					found,
+				)
+			}
+
+			manager.mu.Lock()
+			gotCodebase := manager.codebases[job.CodebaseID]
+			_, hasCancel := manager.cancels[job.ID]
+			_, hasDone := manager.done[job.ID]
+			manager.mu.Unlock()
+			if gotCodebase.ActiveJobID != "" {
+				t.Fatalf("codebase active job = %q, want empty", gotCodebase.ActiveJobID)
+			}
+
+			if gotCodebase.Status != model.CodebaseStatusNotIndexed {
+				t.Fatalf(
+					"codebase status = %q, want not indexed after exhausted start",
+					gotCodebase.Status,
+				)
+			}
+
+			if hasCancel || hasDone {
+				t.Fatalf(
+					"exhausted retry left cancel=%v done=%v, want both removed",
+					hasCancel,
+					hasDone,
+				)
+			}
 		},
-	}
-
-	manager.runJobAsync(context.Background(), job.ID)
-	manager.mu.Lock()
-	done := manager.done[job.ID]
-	manager.mu.Unlock()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runJobAsync did not stop after persistent running-state failure")
-	}
-
-	if backendCalled {
-		t.Fatal("persistently failing job reached the backend")
-	}
-
-	if got := runningEvents.Load(); got != jobStartRetryAttempts {
-		t.Fatalf("job_running attempts = %d, want %d", got, jobStartRetryAttempts)
-	}
-
-	gotJob, found := manager.GetJob(job.ID)
-	if !found || gotJob.State != model.JobStateCancelled {
-		t.Fatalf("job after exhausted retries = %+v found=%v, want cancelled", gotJob, found)
-	}
-
-	manager.mu.Lock()
-	gotCodebase := manager.codebases[job.CodebaseID]
-	_, hasCancel := manager.cancels[job.ID]
-	_, hasDone := manager.done[job.ID]
-	manager.mu.Unlock()
-	if gotCodebase.ActiveJobID != "" {
-		t.Fatalf("codebase active job = %q, want empty", gotCodebase.ActiveJobID)
-	}
-
-	if gotCodebase.Status != model.CodebaseStatusNotIndexed {
-		t.Fatalf("codebase status = %q, want not indexed after exhausted start", gotCodebase.Status)
-	}
-
-	if hasCancel || hasDone {
-		t.Fatalf("exhausted retry left cancel=%v done=%v, want both removed", hasCancel, hasDone)
-	}
+	)
 }
 
 func TestUpdateJobRunningRejectsStalePendingOwner(t *testing.T) {
