@@ -2088,11 +2088,15 @@ func newTestManagerWithoutActivity(t *testing.T) (*Manager, config.Config, strin
 	return newTestManagerUsing(
 		t,
 		func(ctx context.Context, cfg config.Config) (*Manager, error) {
-			return newManagerWithDependencies(ctx, cfg, managerDependencies{
-				semanticFactory: nil,
-				activitySource:  nil,
-				modelDownload:   DefaultManagerOptions().ModelDownload,
-			})
+			return newManagerWithDependencies(
+				ctx,
+				cfg,
+				managerDependencies{
+					semanticFactory: nil,
+					activitySource:  nil,
+					modelDownload:   DefaultManagerOptions().ModelDownload,
+				},
+			)
 		},
 	)
 }
