@@ -10,10 +10,6 @@ collection/filter.go:77:6: unreachable func: ColumnEquals	# deadcode:first_added
 collection/filter.go:89:6: unreachable func: ColumnIn	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/local/store.go:29:6: unreachable func: Open	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_copy.go:102:6: unreachable func: nullableStringAt	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:1079:27: unreachable func: SharedStore.removeExtraRows	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:1126:6: unreachable func: pageIDs	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:1142:27: unreachable func: SharedStore.idsAbsentFrom	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:1184:6: unreachable func: sameStoredRow	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_copy.go:1223:27: unreachable func: SharedStore.countExtraRows	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_copy.go:124:6: unreachable func: requiredString	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_copy.go:1297:27: unreachable func: SharedStore.countUnreferencedVectors	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
@@ -35,11 +31,6 @@ collection/milvus/shared_copy.go:668:27: unreachable func: SharedStore.MaxOccurr
 collection/milvus/shared_copy.go:697:27: unreachable func: SharedStore.CopyIDs	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_copy.go:72:6: unreachable func: copyOutputFields	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_copy.go:735:27: unreachable func: SharedStore.RemoveOccurrences	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:765:27: unreachable func: SharedStore.VerifyCopy	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:851:27: unreachable func: SharedStore.compareCopyPage	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:889:27: unreachable func: SharedStore.copyPageDifferences	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:968:31: unreachable func: ReconcileResult.Repaired	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
-collection/milvus/shared_copy.go:980:27: unreachable func: SharedStore.ReconcileCopy	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_filter.go:153:6: unreachable func: supersetRange	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_filter.go:17:6: unreachable func: SupersetExpression	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
 collection/milvus/shared_filter.go:37:6: unreachable func: supersetNode	# deadcode:first_added=2026-11-10T08:20:10Z last_seen=2026-11-10T17:30:16Z
