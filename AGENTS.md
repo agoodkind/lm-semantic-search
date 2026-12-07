@@ -91,7 +91,7 @@ The Go port supports exactly one embedding provider, an OpenAI-compatible HTTP a
 
 ## Splitter
 
-- gksyntax provides the AST splitter and grammar registry. The Go workspace selects its pinned checkout during builds. Add grammars to `GrammarForLanguage` and `extensionLanguages` in gksyntax.
+- gksyntax provides the AST splitter and grammar registry. Builds use the gksyntax version that `go.mod` pins. Add grammars to `GrammarForLanguage` and `extensionLanguages` in gksyntax.
 - The gksyntax release includes its grammar sources in the Go module archive. The tree-sitter runtime accepts grammar ABI versions 13 through 15.
 
 - Chunking method (cAST): the AST path walks the parse tree and balances chunk size. A node within the budget becomes one chunk; a larger node splits into its children whose chunks are greedily merged back up to the budget; a larger node with no children is cut on language-aware separators. The budget counts non-whitespace bytes. `gksyntax`'s `chunk` package holds this walk; there is no per-language declaration list.

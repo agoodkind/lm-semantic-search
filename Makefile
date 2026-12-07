@@ -97,8 +97,6 @@ else
 LOG_PATH := $(HOME)/.lm-semantic-search/logs/lm-semantic-search-daemon.log
 endif
 
-GO_MK_WORKSPACE_USE := . third_party/gksyntax
-
 daemon-entitlements-signer:
 	@mkdir -p "$(SIGNING_WRAPPER_DIR)"
 	go build -o "$(SIGNING_WRAPPER_DIR)/codesign" ./cmd/daemon-entitlements-signer
@@ -118,12 +116,6 @@ go-mk-cgo-dep-tokenizers:
 # then refresh consumer copies (one-off cp; not enshrined as infrastructure).
 include bootstrap.mk
 
-.PHONY: gksyntax-submodule
-gksyntax-submodule:
-	@git submodule update --init third_party/gksyntax
-
-go-mk-workspace: | gksyntax-submodule
-
 build install release: | daemon-entitlements-signer
 
 .DEFAULT_GOAL := check
@@ -136,8 +128,8 @@ build install release: | daemon-entitlements-signer
 
 # live runs the opt-in conversation-marker validation suite against a real local
 # Milvus, fully isolated from the operator's daemon (build tag `live`). It reuses
-# the go.mk order-only prerequisites so the gksyntax grammars, go.work routing,
-# and cgo libraries exist before the suite compiles. Milvus must be reachable; when
+# the go.mk order-only prerequisites to build the cgo libraries before the suite
+# compiles. Milvus must be reachable; when
 # it is not, each test skips with an environment note rather than failing.
 live: | $(GO_MK_PREREQS)
 	go test -tags live -count=1 ./test/live/

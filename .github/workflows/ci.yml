@@ -15,8 +15,6 @@ jobs:
       attestations: write
     secrets: inherit
     with:
-      # dart/swift tree-sitter grammar sources live in submodules; the build
-      # generates the Swift parser from them.
       submodules: recursive
       # The compile matrix builds one job per platform, each with its own
       # toolchain, so every supported platform's build-tagged code is compiled.
