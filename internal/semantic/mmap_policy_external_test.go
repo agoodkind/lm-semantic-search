@@ -66,6 +66,7 @@ type mmapPolicyServer struct {
 	milvuspb.UnimplementedMilvusServiceServer
 
 	mutex            sync.Mutex
+	collectionName   string
 	exists           bool
 	loaded           bool
 	schema           *schemapb.CollectionSchema
@@ -92,8 +93,9 @@ type mmapPolicyServer struct {
 
 func newMmapPolicyServer() *mmapPolicyServer {
 	return &mmapPolicyServer{
-		exists: true,
-		loaded: true,
+		collectionName: mmapTestCollection,
+		exists:         true,
+		loaded:         true,
 		fieldProperties: map[string]map[string]string{
 			"id":            {},
 			"content":       {},
@@ -133,9 +135,12 @@ func (server *mmapPolicyServer) ShowCollections(
 	context.Context,
 	*milvuspb.ShowCollectionsRequest,
 ) (*milvuspb.ShowCollectionsResponse, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+
 	return &milvuspb.ShowCollectionsResponse{
 		Status:          mmapSuccessStatus(),
-		CollectionNames: []string{mmapTestCollection},
+		CollectionNames: []string{server.collectionName},
 	}, nil
 }
 
@@ -154,7 +159,7 @@ func (server *mmapPolicyServer) HasCollection(
 }
 
 func (server *mmapPolicyServer) DescribeCollection(
-	_ context.Context,
+	ctx context.Context,
 	request *milvuspb.DescribeCollectionRequest,
 ) (*milvuspb.DescribeCollectionResponse, error) {
 	server.mutex.Lock()
@@ -234,7 +239,11 @@ func (server *mmapPolicyServer) DescribeCollection(
 	server.mutex.Unlock()
 	if block {
 		close(inspectionReady)
-		<-resumeInspect
+		select {
+		case <-resumeInspect:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 
 	return &milvuspb.DescribeCollectionResponse{
@@ -847,13 +856,19 @@ func TestMmapPolicyDoesNotRestampAfterConcurrentInvalidation(t *testing.T) {
 	t.Parallel()
 
 	server, service := newMmapPolicyTestService(t)
-	service.EnsureMmapEnabledAllCollections(context.Background())
+	codebasePath := t.TempDir()
+	collectionName := service.CollectionName(codebasePath)
+	server.mutex.Lock()
+	server.collectionName = collectionName
+	server.mutex.Unlock()
+	service.EnsureMmapEnabledAllCollections(t.Context())
 
 	server.mutex.Lock()
 	server.exists = false
 	server.mutex.Unlock()
-	if _, err := service.InspectCollection(context.Background(), mmapTestCollection); err != nil {
-		t.Fatalf("invalidate initial mmap stamp: %v", err)
+	if exists, err := service.HasCollectionForPath(t.Context(), codebasePath); exists ||
+		err != nil {
+		t.Fatalf("initial absence probe returned exists=%t, err=%v", exists, err)
 	}
 
 	inspectionReady := make(chan struct{})
@@ -867,9 +882,10 @@ func TestMmapPolicyDoesNotRestampAfterConcurrentInvalidation(t *testing.T) {
 	server.resumeInspect = resumeInspect
 	server.mutex.Unlock()
 
+	loadsBeforeMigration := countMmapEvents(server.eventSnapshot(), "load")
 	migrationDone := make(chan struct{})
 	go func() {
-		service.EnsureMmapEnabledAllCollections(context.Background())
+		service.EnsureMmapEnabledAllCollections(t.Context())
 		close(migrationDone)
 	}()
 	select {
@@ -881,8 +897,9 @@ func TestMmapPolicyDoesNotRestampAfterConcurrentInvalidation(t *testing.T) {
 	server.mutex.Lock()
 	server.exists = false
 	server.mutex.Unlock()
-	if _, err := service.InspectCollection(context.Background(), mmapTestCollection); err != nil {
-		t.Fatalf("invalidate mmap stamp during verification: %v", err)
+	if exists, err := service.HasCollectionForPath(t.Context(), codebasePath); exists ||
+		err != nil {
+		t.Fatalf("concurrent absence probe returned exists=%t, err=%v", exists, err)
 	}
 
 	server.mutex.Lock()
@@ -903,7 +920,11 @@ func TestMmapPolicyDoesNotRestampAfterConcurrentInvalidation(t *testing.T) {
 		t.Fatal("mmap migration did not finish after verification resumed")
 	}
 
-	service.EnsureMmapEnabledAllCollections(context.Background())
+	if loads := countMmapEvents(server.eventSnapshot(), "load"); loads != loadsBeforeMigration+1 {
+		t.Fatalf("migration reloads = %d, want 1", loads-loadsBeforeMigration)
+	}
+
+	service.EnsureMmapEnabledAllCollections(t.Context())
 	fields, _, _ := server.propertySnapshot()
 	if fields["concurrentScalar"] != "true" {
 		t.Fatalf(

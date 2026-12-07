@@ -1,4 +1,4 @@
-package main_test
+package cli
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	cliPackage          = "goodkind.io/lm-semantic-search/cmd/lm-semantic-search"
+	cliProcessArgument  = "--test-cli-process"
 	traceMarker         = "🔎"
 	traceIDField        = "trace_id="
 	missingJobID        = "job_missing"
@@ -43,8 +43,17 @@ type cliRun struct {
 	stderr   string
 }
 
+// TestMain lets a child process run the CLI entry point with its own standard streams and exit code.
+func TestMain(tests *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == cliProcessArgument {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		os.Exit(Run())
+	}
+
+	tests.Run()
+}
+
 func TestCLIPublicTextOmitsTraceAnnotations(t *testing.T) {
-	binaryPath := buildCLI(t)
 	socketPath := startPublicTextDaemon(t)
 	statusPath, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -58,7 +67,7 @@ func TestCLIPublicTextOmitsTraceAnnotations(t *testing.T) {
 	}
 	for _, command := range commands {
 		name := strings.Join(command.args, " ")
-		run := runCLI(t, binaryPath, append([]string{"--socket", socketPath}, command.args...)...)
+		run := runCLI(t, append([]string{"--socket", socketPath}, command.args...)...)
 		if run.exitCode != 0 {
 			t.Fatalf("%s exited %d:\n%s%s", name, run.exitCode, run.stdout, run.stderr)
 		}
@@ -74,7 +83,7 @@ func TestCLIPublicTextOmitsTraceAnnotations(t *testing.T) {
 		}
 	}
 
-	run := runCLI(t, binaryPath, "--socket", socketPath, "job", "get", missingJobID)
+	run := runCLI(t, "--socket", socketPath, "job", "get", missingJobID)
 	if run.exitCode == 0 {
 		t.Fatalf("job get %s succeeded, want a job-not-found error:\n%s", missingJobID, run.stdout)
 	}
@@ -99,22 +108,20 @@ func hasErrorLine(stderr string, want string) bool {
 	return false
 }
 
-func buildCLI(t *testing.T) string {
+func runCLI(t *testing.T, args ...string) cliRun {
 	t.Helper()
-	binaryPath := filepath.Join(t.TempDir(), "lm-semantic-search")
-	build := exec.CommandContext(context.Background(), "go", "build", "-o", binaryPath, cliPackage)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v\n%s", cliPackage, err, output)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("find test executable: %v", err)
 	}
 
-	return binaryPath
-}
-
-func runCLI(t *testing.T, binaryPath string, args ...string) cliRun {
-	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), cliCommandTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, binaryPath, args...)
+	command := exec.CommandContext(
+		ctx,
+		executable,
+		append([]string{cliProcessArgument}, args...)...,
+	)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -123,7 +130,7 @@ func runCLI(t *testing.T, binaryPath string, args ...string) cliRun {
 	if err := command.Run(); err != nil {
 		var exitError *exec.ExitError
 		if !errors.As(err, &exitError) {
-			t.Fatalf("run %s %v: %v", binaryPath, args, err)
+			t.Fatalf("run %s %v: %v", executable, args, err)
 		}
 
 		exitCode = exitError.ExitCode()

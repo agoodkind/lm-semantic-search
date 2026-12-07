@@ -364,6 +364,7 @@ func waitForCodebaseSettled(t *testing.T, manager *Manager, path string) model.C
 // parent, and that the daemon auto-creates that codebase on first use.
 func TestGetIndexResolvesNestedWorktreeToOwnCodebase(t *testing.T) {
 	manager, _, _ := newTestManager(t)
+	manager.deferredBuildDelay = time.Millisecond
 	manager.runner = fakeRunner{}
 
 	mainRoot := filepath.Join(t.TempDir(), "repo")
@@ -414,6 +415,7 @@ func TestGetIndexResolvesNestedWorktreeToOwnCodebase(t *testing.T) {
 // of the same repo is indexed.
 func TestGetIndexResolvesExternalWorktreeToOwnCodebase(t *testing.T) {
 	manager, _, _ := newTestManager(t)
+	manager.deferredBuildDelay = time.Millisecond
 	manager.runner = fakeRunner{}
 
 	base := t.TempDir()

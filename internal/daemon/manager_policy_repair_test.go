@@ -222,11 +222,7 @@ func TestUpdateCodebasePolicySerializesClearIndex(t *testing.T) {
 	manager, _, repoPath := newTestManager(t)
 	manager.semantic = &fakeSemantic{}
 	codebase, _ := seedWatcherPolicyUpdateJob(t, manager, repoPath, model.JobStateQueued)
-	journalEntered, releaseJournal, restoreJournal := blockPolicyUpdateJournal(manager)
-	t.Cleanup(restoreJournal)
-	var releaseOnce sync.Once
-	releaseUpdate := func() { releaseOnce.Do(func() { close(releaseJournal) }) }
-	t.Cleanup(releaseUpdate)
+	journalEntered, releaseUpdate := blockPolicyUpdateJournal(t, manager)
 
 	priority := model.JobPriorityHigh
 	updateResult := make(chan error, 1)
@@ -275,11 +271,7 @@ func TestUpdateCodebasePolicySerializesCancelJob(t *testing.T) {
 	codebase, job := seedPolicyUpdateJob(t, manager, repoPath, model.JobStateRunning)
 	cleanupScheduler := registerPolicyUpdateSchedulerJob(t, manager.jobScheduler, job)
 	t.Cleanup(cleanupScheduler)
-	journalEntered, releaseJournal, restoreJournal := blockPolicyUpdateJournal(manager)
-	t.Cleanup(restoreJournal)
-	var releaseOnce sync.Once
-	releaseUpdate := func() { releaseOnce.Do(func() { close(releaseJournal) }) }
-	t.Cleanup(releaseUpdate)
+	journalEntered, releaseUpdate := blockPolicyUpdateJournal(t, manager)
 
 	priority := model.JobPriorityHigh
 	updateResult := make(chan error, 1)
@@ -332,11 +324,7 @@ func TestUpdateCodebasePolicySerializesSyncAdmission(t *testing.T) {
 	manager, _, repoPath := newTestManager(t)
 	manager.semantic = &fakeSemantic{}
 	seedWatcherPolicyUpdateJob(t, manager, repoPath, model.JobStateQueued)
-	journalEntered, releaseJournal, restoreJournal := blockPolicyUpdateJournal(manager)
-	t.Cleanup(restoreJournal)
-	var releaseOnce sync.Once
-	releaseUpdate := func() { releaseOnce.Do(func() { close(releaseJournal) }) }
-	t.Cleanup(releaseUpdate)
+	journalEntered, releaseUpdate := blockPolicyUpdateJournal(t, manager)
 
 	priority := model.JobPriorityHigh
 	updateResult := make(chan error, 1)
@@ -444,8 +432,10 @@ type policyConversationRegistrationResult struct {
 }
 
 func blockPolicyUpdateJournal(
+	t *testing.T,
 	manager *Manager,
-) (<-chan struct{}, chan struct{}, func()) {
+) (<-chan struct{}, func()) {
+	t.Helper()
 	originalAppendTransition := manager.appendJobTransition
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -458,9 +448,10 @@ func blockPolicyUpdateJournal(
 		return originalAppendTransition(event)
 	}
 
-	return entered, release, func() {
-		manager.appendJobTransition = originalAppendTransition
-	}
+	releaseUpdate := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseUpdate)
+
+	return entered, releaseUpdate
 }
 
 func queuedRegistrationPriority(

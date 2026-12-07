@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
@@ -279,69 +280,80 @@ func TestReadinessProbeVolumeStaysOneProbePerInterval(t *testing.T) {
 // expires the caller still gets its answer, carrying the store banner the failed
 // probe recorded.
 func TestReadinessProbeIsBoundedByADeadline(t *testing.T) {
-	manager, _, repoPath := newTestManager(t)
-	canonicalPath, err := filepath.EvalSymlinks(repoPath)
-	if err != nil {
-		t.Fatalf("EvalSymlinks returned error: %v", err)
-	}
-
-	codebase := newCodebaseRecord(canonicalPath)
-	codebase.Status = model.CodebaseStatusIndexed
-	manager.mu.Lock()
-	manager.codebases[codebase.ID] = codebase
-	manager.mu.Unlock()
-
-	deadlines := make(chan time.Duration, 1)
-	manager.semantic = &fakeSemantic{
-		probe: func(ctx context.Context) error {
-			deadline, hasDeadline := ctx.Deadline()
-			if !hasDeadline {
-				deadlines <- 0
-				return nil
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			manager, _, repoPath := newTestManagerWithoutActivity(t)
+			canonicalPath, err := filepath.EvalSymlinks(repoPath)
+			if err != nil {
+				t.Fatalf("EvalSymlinks returned error: %v", err)
 			}
 
-			deadlines <- time.Until(deadline)
-			// A store that accepts the connection and never answers: block until the
-			// bound expires rather than returning an error of our own.
-			<-ctx.Done()
+			codebase := newCodebaseRecord(canonicalPath)
+			codebase.Status = model.CodebaseStatusIndexed
+			manager.mu.Lock()
+			manager.codebases[codebase.ID] = codebase
+			manager.mu.Unlock()
 
-			return adapterr.NewMilvusUnavailable(ctx.Err())
+			deadlines := make(chan time.Duration, 1)
+			manager.semantic = &fakeSemantic{
+				probe: func(ctx context.Context) error {
+					deadline, hasDeadline := ctx.Deadline()
+					if !hasDeadline {
+						deadlines <- 0
+						return nil
+					}
+
+					deadlines <- time.Until(deadline)
+					// A store that accepts the connection and never answers: block until the
+					// bound expires rather than returning an error of our own.
+					<-ctx.Done()
+
+					return adapterr.NewMilvusUnavailable(ctx.Err())
+				},
+			}
+			resetProbeClock(manager)
+			server := NewGRPCServer(manager, nil)
+
+			start := time.Now()
+			response, listErr := server.ListIndexes(context.Background(), &pb.ListIndexesRequest{})
+			elapsed := time.Since(start)
+			if listErr != nil {
+				t.Fatalf("ListIndexes returned error: %v", listErr)
+			}
+
+			budget := <-deadlines
+			if budget <= 0 {
+				t.Fatal(
+					"the probe ran with no deadline; a hung store would block the surface indefinitely",
+				)
+			}
+
+			if budget > dependencyProbeTimeout {
+				t.Fatalf(
+					"probe deadline budget = %s, want no more than %s",
+					budget,
+					dependencyProbeTimeout,
+				)
+			}
+
+			if elapsed > dependencyProbeTimeout+5*time.Second {
+				t.Fatalf(
+					"ListIndexes took %s against a hung probe, want it bounded near %s",
+					elapsed,
+					dependencyProbeTimeout,
+				)
+			}
+
+			headline := status.BannerHeadlineFor(dependencyStoreUnavailable)
+			if !strings.Contains(response.GetDisplayText(), headline) {
+				t.Fatalf(
+					"a probe that timed out left no store banner for the caller:\n%s",
+					response.GetDisplayText(),
+				)
+			}
 		},
-	}
-	resetProbeClock(manager)
-	server := NewGRPCServer(manager, nil)
-
-	start := time.Now()
-	response, listErr := server.ListIndexes(context.Background(), &pb.ListIndexesRequest{})
-	elapsed := time.Since(start)
-	if listErr != nil {
-		t.Fatalf("ListIndexes returned error: %v", listErr)
-	}
-
-	budget := <-deadlines
-	if budget <= 0 {
-		t.Fatal("the probe ran with no deadline; a hung store would block the surface indefinitely")
-	}
-
-	if budget > dependencyProbeTimeout {
-		t.Fatalf("probe deadline budget = %s, want no more than %s", budget, dependencyProbeTimeout)
-	}
-
-	if elapsed > dependencyProbeTimeout+5*time.Second {
-		t.Fatalf(
-			"ListIndexes took %s against a hung probe, want it bounded near %s",
-			elapsed,
-			dependencyProbeTimeout,
-		)
-	}
-
-	headline := status.BannerHeadlineFor(dependencyStoreUnavailable)
-	if !strings.Contains(response.GetDisplayText(), headline) {
-		t.Fatalf(
-			"a probe that timed out left no store banner for the caller:\n%s",
-			response.GetDisplayText(),
-		)
-	}
+	)
 }
 
 // A probe that passes must never clear a failure that arrived after it started.

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"goodkind.io/lm-semantic-search/collection"
 	localstore "goodkind.io/lm-semantic-search/collection/local"
@@ -107,7 +108,9 @@ func snippetDeclaration() collection.Declaration {
 
 func TestLocalProviderSearchesLocalStore(t *testing.T) {
 	ctx := context.Background()
+	setupStarted := time.Now()
 	provider := newProvider(t, modelCacheRoot(t))
+	t.Logf("Local embedding provider setup took %s", time.Since(setupStarted))
 	described, err := local.Describe(testModel)
 	if err != nil {
 		t.Fatalf("Describe: %v", err)
@@ -120,6 +123,7 @@ func TestLocalProviderSearchesLocalStore(t *testing.T) {
 		contents = append(contents, entry.content)
 	}
 
+	setupStarted = time.Now()
 	batch, err := provider.EmbedBatch(ctx, contents)
 	if err != nil {
 		t.Fatalf("EmbedBatch: %v", err)
@@ -173,6 +177,8 @@ func TestLocalProviderSearchesLocalStore(t *testing.T) {
 	if err := store.Upsert(ctx, testCollection, declaration, rows); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
+
+	t.Logf("Local embedding corpus setup took %s", time.Since(setupStarted))
 
 	search := func(query string, filter *collection.Filter) []collection.Hit {
 		t.Helper()

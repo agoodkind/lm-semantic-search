@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -110,49 +111,68 @@ func TestQuietAdmissionRequiresConfiguredInputIdle(t *testing.T) {
 }
 
 func TestQuietAdmissionPausesForActivityAndRecoversAutomatically(t *testing.T) {
-	source := &activityTestSource{snapshot: quietActivitySnapshot()}
-	scheduler := New(context.Background(), 1, source)
-	defer scheduler.Close()
-	lease := acquireQuietSchedulerLease(t, scheduler, "quiet", model.JobPriorityNormal, 1, 300)
-	defer lease.Release()
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			source := &activityTestSource{snapshot: quietActivitySnapshot()}
+			scheduler := New(context.Background(), 1, source)
+			defer scheduler.Close()
+			lease := acquireQuietSchedulerLease(
+				t,
+				scheduler,
+				"quiet",
+				model.JobPriorityNormal,
+				1,
+				300,
+			)
+			defer lease.Release()
 
-	source.setSnapshot(platformactivity.Snapshot{
-		InputAvailable:   true,
-		InputIdleFor:     0,
-		InputReason:      "input active",
-		ThermalAvailable: false,
-	})
-	scheduler.sampleActivity(context.Background())
-	waitForSchedulerPauseRequest(t, lease, true)
-	requested, reason := lease.Checkpoint()
-	if !requested || reason != ReasonWaitingForInputIdle {
-		t.Fatalf("activity pause = %v reason %q, want true and user active", requested, reason)
-	}
+			source.setSnapshot(platformactivity.Snapshot{
+				InputAvailable:   true,
+				InputIdleFor:     0,
+				InputReason:      "input active",
+				ThermalAvailable: false,
+			})
+			scheduler.sampleActivity(context.Background())
+			waitForSchedulerPauseRequest(t, lease, true)
+			requested, reason := lease.Checkpoint()
+			if !requested || reason != ReasonWaitingForInputIdle {
+				t.Fatalf(
+					"activity pause = %v reason %q, want true and user active",
+					requested,
+					reason,
+				)
+			}
 
-	if !lease.Yield(reason) {
-		t.Fatal("quiet lease did not yield for activity")
-	}
+			if !lease.Yield(reason) {
+				t.Fatal("quiet lease did not yield for activity")
+			}
 
-	reacquired := make(chan error, 1)
-	go func() {
-		reacquired <- lease.Reacquire(context.Background())
-	}()
-	waitForSchedulerCounts(t, scheduler, model.JobPriorityNormal, 0, 1, 0)
+			reacquired := make(chan error, 1)
+			go func() {
+				reacquired <- lease.Reacquire(context.Background())
+			}()
+			waitForSchedulerCounts(t, scheduler, model.JobPriorityNormal, 0, 1, 0)
 
-	source.setSnapshot(quietActivitySnapshot())
-	pollStarted := time.Now()
-	select {
-	case err := <-reacquired:
-		if err != nil {
-			t.Fatalf("quiet Reacquire: %v", err)
-		}
+			source.setSnapshot(quietActivitySnapshot())
+			pollStarted := time.Now()
+			select {
+			case err := <-reacquired:
+				if err != nil {
+					t.Fatalf("quiet Reacquire: %v", err)
+				}
 
-		if elapsed := time.Since(pollStarted); elapsed < time.Second {
-			t.Fatalf("automatic activity poll resumed after %s, want two-second cadence", elapsed)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("quiet lease did not recover on the two-second activity poll")
-	}
+				if elapsed := time.Since(pollStarted); elapsed < time.Second {
+					t.Fatalf(
+						"automatic activity poll resumed after %s, want two-second cadence",
+						elapsed,
+					)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("quiet lease did not recover on the two-second activity poll")
+			}
+		},
+	)
 }
 
 func TestActivityUnavailableKeepsQuietWorkQueuedWithStableReason(t *testing.T) {

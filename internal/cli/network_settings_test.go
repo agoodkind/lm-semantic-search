@@ -1,28 +1,14 @@
-package main_test
+package cli
 
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"goodkind.io/lm-semantic-search/internal/config"
 	"goodkind.io/lm-semantic-search/internal/networkcost"
 )
-
-const profileCLIPackage = "goodkind.io/lm-semantic-search/cmd/lm-semantic-search"
-
-func buildProfileCLI(t *testing.T) string {
-	t.Helper()
-	binaryPath := filepath.Join(t.TempDir(), "lm-semantic-search")
-	build := exec.Command("go", "build", "-o", binaryPath, profileCLIPackage)
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
-
-	return binaryPath
-}
 
 func isolatedProfileConfigPath(t *testing.T) string {
 	t.Helper()
@@ -37,19 +23,18 @@ func isolatedProfileConfigPath(t *testing.T) string {
 	return filepath.Join(configRoot, "config.json")
 }
 
-func runProfileCLI(binaryPath string, arguments ...string) ([]byte, error) {
-	command := exec.Command(binaryPath, append([]string{"profile"}, arguments...)...)
-	command.Env = os.Environ()
+func runProfileCLI(arguments ...string) (string, error) {
+	root, stdout, stderr := testRoot()
+	root.SetArgs(append([]string{"profile"}, arguments...))
+	err := root.Execute()
 
-	return command.CombinedOutput()
+	return stdout.String() + stderr.String(), err
 }
 
 func TestProfilePersistsModelDownloadNetworkPolicyAndOverride(t *testing.T) {
-	binaryPath := buildProfileCLI(t)
 	configPath := isolatedProfileConfigPath(t)
 
 	output, err := runProfileCLI(
-		binaryPath,
 		"offline",
 		"--model-download-network-policy",
 		"defer",
@@ -72,7 +57,7 @@ func TestProfilePersistsModelDownloadNetworkPolicyAndOverride(t *testing.T) {
 		t.Error("persisted override = false, want true")
 	}
 
-	output, err = runProfileCLI(binaryPath, "offline", "--model-download-network-override=false")
+	output, err = runProfileCLI("offline", "--model-download-network-override=false")
 	if err != nil {
 		t.Fatalf("profile returned error: %v\n%s", err, output)
 	}
@@ -96,15 +81,16 @@ func TestProfilePersistsModelDownloadNetworkPolicyAndOverride(t *testing.T) {
 }
 
 func TestProfileRejectsUnknownModelDownloadNetworkPolicy(t *testing.T) {
-	binaryPath := buildProfileCLI(t)
 	configPath := isolatedProfileConfigPath(t)
 
-	output, err := runProfileCLI(binaryPath, "offline", "--model-download-network-policy", "block")
-	var exitError *exec.ExitError
-	if !errors.As(err, &exitError) {
+	output, err := runProfileCLI("offline", "--model-download-network-policy", "block")
+	wantError := `--model-download-network-policy: unknown model download network policy "block": ` +
+		`use "allow", "warn", or "defer"`
+	if err == nil || err.Error() != wantError {
 		t.Fatalf(
-			"profile with the policy value block returned %v, want a failed exit\n%s",
+			"profile with the policy value block returned %v, want %q\n%s",
 			err,
+			wantError,
 			output,
 		)
 	}

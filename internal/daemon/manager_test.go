@@ -2078,8 +2078,37 @@ func TestGetIndexMatchesTrackedParentForSubdirectory(t *testing.T) {
 func newTestManager(t *testing.T) (*Manager, config.Config, string) {
 	t.Helper()
 
+	return newTestManagerUsing(t, NewManager)
+}
+
+func newTestManagerWithoutActivity(t *testing.T) (*Manager, config.Config, string) {
+	t.Helper()
+
+	// Keep platform activity services outside virtual time tests.
+	return newTestManagerUsing(
+		t,
+		func(ctx context.Context, cfg config.Config) (*Manager, error) {
+			return newManagerWithDependencies(
+				ctx,
+				cfg,
+				managerDependencies{
+					semanticFactory: nil,
+					activitySource:  nil,
+					modelDownload:   DefaultManagerOptions().ModelDownload,
+				},
+			)
+		},
+	)
+}
+
+func newTestManagerUsing(
+	t *testing.T,
+	newManager func(context.Context, config.Config) (*Manager, error),
+) (*Manager, config.Config, string) {
+	t.Helper()
+
 	cfg, repoPath := newTestManagerConfig(t)
-	manager, err := NewManager(context.Background(), cfg)
+	manager, err := newManager(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("NewManager returned error: %v", err)
 	}
@@ -2093,6 +2122,7 @@ func newTestManager(t *testing.T) (*Manager, config.Config, string) {
 			t.Errorf("cancelAndWaitForJobs: %v", err)
 		}
 
+		manager.jobScheduler.Close()
 		manager.CloseGraphEngines()
 	})
 

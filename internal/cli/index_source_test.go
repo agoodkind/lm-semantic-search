@@ -1,7 +1,6 @@
-package main_test
+package cli
 
 import (
-	"bytes"
 	"context"
 	"net"
 	"os"
@@ -135,6 +134,7 @@ func runIndexSourceGit(t *testing.T, directory string, arguments ...string) stri
 	)
 	command.Env = append(
 		os.Environ(),
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_AUTHOR_NAME=cli-source-test",
 		"GIT_AUTHOR_EMAIL=cli-source-test@example.invalid",
 		"GIT_COMMITTER_NAME=cli-source-test",
@@ -175,7 +175,7 @@ func newIndexSourceRepository(t *testing.T) (string, string) {
 		t.Fatalf("The fixture file write in directory %s failed with error %v.", repository, err)
 	}
 
-	runIndexSourceGit(t, repository, "init", "--quiet", "--initial-branch", "main")
+	runIndexSourceGit(t, repository, "init", "--quiet", "--template=", "--initial-branch", "main")
 	runIndexSourceGit(t, repository, "add", "--all")
 	runIndexSourceGit(
 		t,
@@ -204,44 +204,38 @@ func newIndexSourceRepository(t *testing.T) (string, string) {
 
 func runIndexSourceCLI(
 	t *testing.T,
-	binaryPath string,
 	socketPath string,
 	arguments ...string,
 ) []byte {
 	t.Helper()
 
-	command := exec.CommandContext(
-		context.Background(),
-		binaryPath,
-		append([]string{"--socket", socketPath}, arguments...)...,
-	)
-	command.Env = os.Environ()
-	var standardError bytes.Buffer
-	command.Stderr = &standardError
-	output, err := command.Output()
-	if err != nil {
+	result := runCLI(t, append([]string{"--socket", socketPath}, arguments...)...)
+	if result.exitCode != 0 {
 		t.Fatalf(
-			"The lm-semantic-search command with arguments %s failed with error %v, standard output %s, and standard error %s.",
+			"lm-semantic-search %s exited with code %d, standard output %s, and standard error %s.",
 			strings.Join(arguments, " "),
-			err,
-			output,
-			standardError.String(),
+			result.exitCode,
+			result.stdout,
+			result.stderr,
 		)
 	}
 
-	return output
+	return []byte(result.stdout)
 }
 
 func TestCodebaseIndexRecordsSourcePathAndStartingCommit(t *testing.T) {
-	binaryPath := buildProfileCLI(t)
+	setupStarted := time.Now()
 	repository, worktree := newIndexSourceRepository(t)
 	startingCommit := runIndexSourceGit(t, repository, "rev-parse", "HEAD")
 	isolatedProfileConfigPath(t)
 	socketPath := startIndexSourceDaemon(t)
+	t.Logf(
+		"Codebase source fixture setup took %s",
+		time.Since(setupStarted).Round(time.Millisecond),
+	)
 
 	runIndexSourceCLI(
 		t,
-		binaryPath,
 		socketPath,
 		"codebase",
 		"index",
@@ -252,15 +246,7 @@ func TestCodebaseIndexRecordsSourcePathAndStartingCommit(t *testing.T) {
 		startingCommit,
 	)
 
-	statusOutput := runIndexSourceCLI(
-		t,
-		binaryPath,
-		socketPath,
-		"--json",
-		"codebase",
-		"status",
-		worktree,
-	)
+	statusOutput := runIndexSourceCLI(t, socketPath, "--json", "codebase", "status", worktree)
 	status := &pb.GetIndexResponse{}
 	if err := protojson.Unmarshal(statusOutput, status); err != nil {
 		t.Fatalf(
