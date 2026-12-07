@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func newJobGetCmd(options *rootOptions) *cobra.Command {
 			[]string{
 				"Get one tracked job.",
 				"",
-				"Arguments:",
+				argumentsHeading,
 				"  JOB_ID    Daemon job identifier",
 			},
 			"\n",
@@ -99,7 +99,7 @@ func newJobCancelCmd(options *rootOptions) *cobra.Command {
 				"Cancel one tracked job and pause automatic indexing for its codebase.",
 				"Existing code searches remain available. Run codebase sync PATH or codebase index PATH to resume indexing.",
 				"",
-				"Arguments:",
+				argumentsHeading,
 				"  JOB_ID    Daemon job identifier",
 			},
 			"\n",

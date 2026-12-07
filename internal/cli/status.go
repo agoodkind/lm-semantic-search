@@ -1,8 +1,9 @@
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,13 +20,20 @@ import (
 	statusdisplay "goodkind.io/lm-semantic-search/status"
 )
 
+const statusCommandName = "status"
+
+var (
+	errSinceNotPositive = errors.New("--since must be positive")
+	errSocketMismatch   = errors.New("--socket does not match the configured daemon socket")
+)
+
 func newStatusCmd(options *rootOptions) *cobra.Command {
 	var once bool
 	var interval time.Duration
 	var since time.Duration
 
 	cmd := &cobra.Command{
-		Use:   "status",
+		Use:   statusCommandName,
 		Short: "Show what the daemon is doing and what its counters read",
 		Long: strings.Join(
 			[]string{
@@ -38,7 +46,7 @@ func newStatusCmd(options *rootOptions) *cobra.Command {
 			},
 			"\n",
 		),
-		Args: requireNoArgs("status"),
+		Args: requireNoArgs(statusCommandName),
 		Example: strings.Join(
 			[]string{
 				"  lm-semantic-search status",
@@ -53,7 +61,7 @@ func newStatusCmd(options *rootOptions) *cobra.Command {
 			cliOpts := options.cliOptions()
 			if cmd.Flags().Changed("since") {
 				if since <= 0 {
-					return fmt.Errorf("--since must be positive")
+					return errSinceNotPositive
 				}
 
 				return runHistoricalStatus(cliOpts, since)
@@ -94,19 +102,17 @@ func newStatusCmd(options *rootOptions) *cobra.Command {
 }
 
 func runHistoricalStatus(options cliOptions, since time.Duration) error {
-	result, err := callDaemon(
+	status, err := callDaemon(
 		options,
-		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (protoMessage, error) {
+		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
+			*pb.GetStatusResponse,
+			error,
+		) {
 			return client.GetStatus(ctx, &pb.GetStatusRequest{})
 		},
 	)
 	if err != nil {
 		return err
-	}
-
-	status, ok := result.(*pb.GetStatusResponse)
-	if !ok {
-		return fmt.Errorf("unexpected response type from GetStatus")
 	}
 
 	configValue, err := config.Default()
@@ -126,6 +132,7 @@ func runHistoricalStatus(options cliOptions, since time.Duration) error {
 	})
 	if err != nil {
 		slog.Error("build historical status failed", "err", err)
+
 		return fmt.Errorf("build historical status: %w", err)
 	}
 
@@ -142,7 +149,15 @@ func runHistoricalStatus(options cliOptions, since time.Duration) error {
 	return nil
 }
 
-// MarshalHistoricalStatus formats one historical report for the selected CLI output mode.
+// MarshalHistoricalStatus formats one historical report for an output mode.
+//
+// JSON mode returns the report as one JSON document without HTML escaping.
+// Single-line mode returns the first nonblank line of the human report.
+// Every other mode returns the full human report.
+//
+// For example:
+//
+//	text, err := MarshalHistoricalStatus(response.ModeHuman, report)
 func MarshalHistoricalStatus(mode response.Mode, report statushistory.Report) (string, error) {
 	if mode == response.ModeJSON {
 		var output strings.Builder
@@ -150,6 +165,7 @@ func MarshalHistoricalStatus(mode response.Mode, report statushistory.Report) (s
 		encoder.SetEscapeHTML(false)
 		if err := encoder.Encode(report); err != nil {
 			slog.Error("encode historical status failed", "err", err)
+
 			return "", fmt.Errorf("write historical JSON: %w", err)
 		}
 
@@ -172,7 +188,7 @@ func MarshalHistoricalStatus(mode response.Mode, report statushistory.Report) (s
 
 func validateHistoricalSocket(options cliOptions, configuredSocket string) error {
 	if options.socketPath != configuredSocket {
-		return fmt.Errorf("--socket does not match the configured daemon socket")
+		return errSocketMismatch
 	}
 
 	return nil

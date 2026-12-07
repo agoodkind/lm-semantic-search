@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"fmt"
@@ -24,6 +24,7 @@ func newVersionCmd() *cobra.Command {
 			)
 			if err != nil {
 				slog.Error("write version output failed", "err", err)
+
 				return fmt.Errorf("write version output: %w", err)
 			}
 

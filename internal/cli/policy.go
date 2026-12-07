@@ -1,7 +1,8 @@
-package main
+package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -11,6 +12,12 @@ import (
 
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
 	"goodkind.io/lm-semantic-search/internal/pbconv"
+)
+
+var (
+	errIdleAfterNotWholeSeconds = errors.New("idle after must resolve to whole seconds")
+	errIdleAfterOutOfRange      = errors.New("idle after seconds exceeds the supported range")
+	errInvalidQuietSetting      = errors.New("quiet must be on or off")
 )
 
 type schedulingFlagValues struct {
@@ -49,7 +56,11 @@ func schedulingPolicyPatch(
 	command *cobra.Command,
 	values schedulingFlagValues,
 ) (*pb.SchedulingPolicyPatch, error) {
-	patch := &pb.SchedulingPolicyPatch{}
+	patch := &pb.SchedulingPolicyPatch{
+		Priority:         nil,
+		Quiet:            nil,
+		IdleAfterSeconds: nil,
+	}
 	changed := false
 	if command.Flags().Changed("priority") {
 		priority := schedulingPriority(schedulingPriorityName(values.priority))
@@ -86,12 +97,12 @@ func schedulingPolicyPatch(
 
 func durationToWholeSeconds(duration time.Duration) (int32, error) {
 	if duration%time.Second != 0 {
-		return 0, fmt.Errorf("idle after must resolve to whole seconds")
+		return 0, errIdleAfterNotWholeSeconds
 	}
 
 	seconds := duration / time.Second
 	if seconds < math.MinInt32 || seconds > math.MaxInt32 {
-		return 0, fmt.Errorf("idle after seconds exceeds the supported range")
+		return 0, errIdleAfterOutOfRange
 	}
 
 	return int32(seconds), nil
@@ -118,11 +129,18 @@ func newCodebasePriorityCmd(options *rootOptions) *cobra.Command {
 			"Arguments:\n" +
 			"  PATH|ID     A codebase path, a symlink to it, or its codebase id\n" +
 			"  PRIORITY    The stored priority: high, normal, or low",
-		Args:    requireExactArgs("codebase priority requires PATH|ID and PRIORITY", 2),
+		Args: requireExactArgs(
+			"codebase priority requires PATH|ID and PRIORITY",
+			pathAndValueArgumentCount,
+		),
 		Example: "  lm-semantic-search codebase priority /abs/path/to/repo low",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			priority := schedulingPriority(schedulingPriorityName(args[1]))
-			patch := &pb.SchedulingPolicyPatch{Priority: &priority}
+			patch := &pb.SchedulingPolicyPatch{
+				Priority:         &priority,
+				Quiet:            nil,
+				IdleAfterSeconds: nil,
+			}
 			if err := validateSchedulingPolicyPatch(cmd.Context(), patch); err != nil {
 				return err
 			}
@@ -141,7 +159,10 @@ func newCodebaseQuietCmd(options *rootOptions) *cobra.Command {
 			"Arguments:\n" +
 			"  PATH|ID    A codebase path, a symlink to it, or its codebase id\n" +
 			"  on|off     Enable or disable quiet scheduling",
-		Args:    requireExactArgs("codebase quiet requires PATH|ID and on|off", 2),
+		Args: requireExactArgs(
+			"codebase quiet requires PATH|ID and on|off",
+			pathAndValueArgumentCount,
+		),
 		Example: "  lm-semantic-search codebase quiet /abs/path/to/repo on --idle-after=5m",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			quiet, err := quietArgument(quietSetting(args[1]))
@@ -149,7 +170,11 @@ func newCodebaseQuietCmd(options *rootOptions) *cobra.Command {
 				return err
 			}
 
-			patch := &pb.SchedulingPolicyPatch{Quiet: &quiet}
+			patch := &pb.SchedulingPolicyPatch{
+				Priority:         nil,
+				Quiet:            &quiet,
+				IdleAfterSeconds: nil,
+			}
 			if cmd.Flags().Changed("idle-after") {
 				idleAfterSeconds, conversionErr := durationToWholeSeconds(idleAfter)
 				if conversionErr != nil {
@@ -178,7 +203,7 @@ func quietArgument(value quietSetting) (bool, error) {
 	case quietSettingOff:
 		return false, nil
 	default:
-		return false, fmt.Errorf("quiet must be on or off")
+		return false, errInvalidQuietSetting
 	}
 }
 

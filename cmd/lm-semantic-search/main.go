@@ -2,25 +2,13 @@
 package main
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
+
+	"goodkind.io/lm-semantic-search/internal/cli"
 )
 
 func main() {
 	slog.Debug("cli.main.entry", "component", "cli")
-	os.Exit(run())
-}
-
-func run() int {
-	if err := executeRoot(os.Args[1:]); err != nil {
-		_, _ = fmt.Fprint(os.Stderr, formatCLIError(err))
-		return 1
-	}
-
-	return 0
-}
-
-func formatCLIError(err error) string {
-	return fmt.Sprintf("Error: %s\n", err.Error())
+	os.Exit(cli.Run())
 }

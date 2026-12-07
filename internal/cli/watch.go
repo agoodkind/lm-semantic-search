@@ -1,8 +1,7 @@
-package main
+package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -60,6 +59,7 @@ func watchJob(options cliOptions, jobID string, timeout time.Duration) error {
 		if getErr != nil {
 			if ctx.Err() != nil {
 				printSentToBackground(jobID)
+
 				return nil
 			}
 
@@ -73,6 +73,7 @@ func watchJob(options cliOptions, jobID string, timeout time.Duration) error {
 		select {
 		case <-ctx.Done():
 			printSentToBackground(jobID)
+
 			return nil
 		case <-ticker.C:
 		}
@@ -132,6 +133,7 @@ func renderJobUpdate(job *pb.Job) (bool, error) {
 	switch jobOutcome(job.GetOutcome()) {
 	case outcomeSucceeded:
 		fmt.Fprintf(os.Stderr, "\njob %s completed\n", job.GetId())
+
 		return true, nil
 	case outcomeFailed:
 		fmt.Fprintln(os.Stderr)
@@ -140,10 +142,11 @@ func renderJobUpdate(job *pb.Job) (bool, error) {
 			message = "job failed; see `lm-semantic-search job get " + job.GetId() + "`"
 		}
 
-		return true, errors.New(message)
+		return true, &messageError{message: message}
 	case outcomeCanceled:
 		fmt.Fprintln(os.Stderr)
-		return true, errors.New("job " + job.GetId() + " was cancelled")
+
+		return true, &messageError{message: "job " + job.GetId() + " was cancelled"}
 	case outcomeLive:
 		return false, nil
 	default:

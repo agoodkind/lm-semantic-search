@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"errors"
@@ -12,6 +12,13 @@ import (
 	daemonclient "goodkind.io/lm-semantic-search/client"
 	"goodkind.io/lm-semantic-search/internal/response"
 )
+
+const (
+	argumentsHeading          = "Arguments:"
+	pathAndValueArgumentCount = 2
+)
+
+var errDaemonSocketPathEmpty = errors.New("daemon socket path is empty")
 
 type cliOptions struct {
 	socketPath string
@@ -43,10 +50,9 @@ func (options *rootOptions) cliOptions() cliOptions {
 func executeRoot(args []string) error {
 	defaultSocketPath := daemonclient.ResolveSocketPath()
 	if defaultSocketPath == "" {
-		err := errors.New("daemon socket path is empty")
-		slog.Error("load config failed", "err", err)
+		slog.Error("load config failed", "err", errDaemonSocketPathEmpty)
 
-		return fmt.Errorf("load config: %w", err)
+		return fmt.Errorf("load config: %w", errDaemonSocketPathEmpty)
 	}
 
 	root := newRoot(defaultSocketPath)
@@ -135,19 +141,19 @@ func requireNoArgs(name string) cobra.PositionalArgs {
 			return nil
 		}
 
-		return fmt.Errorf("%s accepts no arguments", name)
+		return &messageError{message: name + " accepts no arguments"}
 	}
 }
 
 func requireExactArgs(message string, count int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) != count {
-			return errors.New(message)
+			return &messageError{message: message}
 		}
 
 		for _, arg := range args {
 			if strings.TrimSpace(arg) == "" {
-				return errors.New(message)
+				return &messageError{message: message}
 			}
 		}
 

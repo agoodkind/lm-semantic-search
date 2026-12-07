@@ -1,8 +1,7 @@
-package main
+package cli
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
@@ -38,22 +37,19 @@ func statusNotices(reply *pb.GetStatusResponse, snapshot statusdisplay.Snapshot)
 	return strings.Split(prefix, "\n")
 }
 
-// fetchStatusResponse reads one status reply, rejecting an unexpected reply type
-// rather than rendering a zero value as if the daemon had reported it.
+// fetchStatusResponse reads one status reply from the daemon.
 func fetchStatusResponse(options cliOptions) (*pb.GetStatusResponse, error) {
-	result, err := callDaemon(
+	reply, err := callDaemon(
 		options,
-		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (protoMessage, error) {
+		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
+			*pb.GetStatusResponse,
+			error,
+		) {
 			return client.GetStatus(ctx, &pb.GetStatusRequest{})
 		},
 	)
 	if err != nil {
 		return nil, err
-	}
-
-	reply, ok := result.(*pb.GetStatusResponse)
-	if !ok {
-		return nil, errors.New("unexpected response type from GetStatus")
 	}
 
 	return reply, nil

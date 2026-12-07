@@ -1,6 +1,7 @@
-package main
+package cli
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -18,10 +19,20 @@ const (
 	modelDownloadNetworkOverrideFlag = "model-download-network-override"
 )
 
+var errModelRequiresOfflineProfile = errors.New("--model only applies to the offline profile")
+
+type profileFlagValues struct {
+	offlineModel    string
+	networkPolicy   string
+	networkOverride bool
+}
+
 func newProfileCmd() *cobra.Command {
-	var offlineModel string
-	var networkPolicy string
-	var networkOverride bool
+	flagValues := &profileFlagValues{
+		offlineModel:    "",
+		networkPolicy:   "",
+		networkOverride: false,
+	}
 	validModelNames := strings.Join(offlinemodel.Names(), ", ")
 	command := &cobra.Command{
 		Use:   "profile PROFILE",
@@ -30,7 +41,7 @@ func newProfileCmd() *cobra.Command {
 			[]string{
 				"Select the daemon capability profile.",
 				"",
-				"Arguments:",
+				argumentsHeading,
 				"  PROFILE    The profile to persist: standard or offline",
 				"",
 				"The --model flag selects the offline embedding model.",
@@ -52,63 +63,32 @@ func newProfileCmd() *cobra.Command {
 		),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			profile := args[0]
-			if err := validateOfflineModel(profile, offlineModel); err != nil {
+			if err := validateOfflineModel(profile, flagValues.offlineModel); err != nil {
 				return err
 			}
 
-			if cmd.Flags().Changed(modelDownloadNetworkPolicyFlag) {
-				if _, err := networkcost.ParsePreference(networkPolicy); err != nil {
-					slog.Error(
-						"profile.model_download_network_policy.invalid",
-						"policy",
-						networkPolicy,
-						"err",
-						err,
-					)
-
-					return fmt.Errorf("--%s: %w", modelDownloadNetworkPolicyFlag, err)
-				}
+			err := validateModelDownloadNetworkPolicy(cmd, flagValues.networkPolicy)
+			if err != nil {
+				return err
 			}
 
 			daemonConfig, err := config.Default()
 			if err != nil {
 				slog.Error("load daemon config failed", "err", err)
+
 				return fmt.Errorf("load daemon config: %w", err)
 			}
 
-			if err := config.SetProfile(daemonConfig.ConfigPath, profile); err != nil {
-				slog.Error(
-					"set daemon profile failed",
-					"path",
-					daemonConfig.ConfigPath,
-					"profile",
-					profile,
-					"err",
-					err,
-				)
-
-				return fmt.Errorf("set daemon profile: %w", err)
-			}
-
-			if err := config.SetOfflineModel(daemonConfig.ConfigPath, offlineModel); err != nil {
-				slog.Error(
-					"set offline embedding model failed",
-					"path",
-					daemonConfig.ConfigPath,
-					"model",
-					offlineModel,
-					"err",
-					err,
-				)
-
-				return fmt.Errorf("set offline embedding model: %w", err)
+			err = persistProfile(daemonConfig.ConfigPath, profile, flagValues.offlineModel)
+			if err != nil {
+				return err
 			}
 
 			if err := persistModelDownloadNetworkFlags(
 				cmd,
 				daemonConfig.ConfigPath,
-				networkPolicy,
-				networkOverride,
+				flagValues.networkPolicy,
+				flagValues.networkOverride,
 			); err != nil {
 				return err
 			}
@@ -121,32 +101,84 @@ func newProfileCmd() *cobra.Command {
 			)
 			if err != nil {
 				slog.Error("write profile result failed", "err", err)
+
 				return fmt.Errorf("write profile result: %w", err)
 			}
 
 			return nil
 		},
 	}
+	flagValues.addFlags(command, validModelNames)
+
+	return command
+}
+
+func (values *profileFlagValues) addFlags(command *cobra.Command, validModelNames string) {
 	command.Flags().StringVar(
-		&offlineModel,
+		&values.offlineModel,
 		"model",
 		"",
 		"offline embedding model ("+validModelNames+")",
 	)
 	command.Flags().StringVar(
-		&networkPolicy,
+		&values.networkPolicy,
 		modelDownloadNetworkPolicyFlag,
 		"",
-		"Set allow, warn, or defer for embedding model downloads on expensive, constrained, or unknown networks. The daemon reads changes without a restart.",
+		"Set allow, warn, or defer for embedding model downloads on expensive, "+
+			"constrained, or unknown networks. The daemon reads changes without a restart.",
 	)
 	command.Flags().BoolVar(
-		&networkOverride,
+		&values.networkOverride,
 		modelDownloadNetworkOverrideFlag,
 		false,
-		"Download the embedding model on every network. Set --model-download-network-override=false to clear the configuration override. The daemon reads changes without a restart.",
+		"Download the embedding model on every network. "+
+			"Set --model-download-network-override=false to clear the configuration override. "+
+			"The daemon reads changes without a restart.",
 	)
+}
 
-	return command
+func validateModelDownloadNetworkPolicy(cmd *cobra.Command, networkPolicy string) error {
+	if !cmd.Flags().Changed(modelDownloadNetworkPolicyFlag) {
+		return nil
+	}
+
+	if _, err := networkcost.ParsePreference(networkPolicy); err != nil {
+		slog.Error(
+			"profile.model_download_network_policy.invalid",
+			"policy",
+			networkPolicy,
+			"err",
+			err,
+		)
+
+		return fmt.Errorf("--%s: %w", modelDownloadNetworkPolicyFlag, err)
+	}
+
+	return nil
+}
+
+func persistProfile(configPath string, profile string, offlineModel string) error {
+	if err := config.SetProfile(configPath, profile); err != nil {
+		slog.Error("set daemon profile failed", "path", configPath, "profile", profile, "err", err)
+
+		return fmt.Errorf("set daemon profile: %w", err)
+	}
+
+	if err := config.SetOfflineModel(configPath, offlineModel); err != nil {
+		slog.Error(
+			"set offline embedding model failed",
+			"path",
+			configPath,
+			"model",
+			offlineModel,
+			"err",
+			err,
+		)
+
+		return fmt.Errorf("set offline embedding model: %w", err)
+	}
+
+	return nil
 }
 
 func persistModelDownloadNetworkFlags(
@@ -192,12 +224,20 @@ func persistModelDownloadNetworkFlags(
 
 func validateProfileArgs(_ *cobra.Command, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("profile requires a PROFILE argument (%s)", profileArgumentChoices)
+		return &messageError{
+			message: fmt.Sprintf(
+				"profile requires a PROFILE argument (%s)",
+				profileArgumentChoices,
+			),
+		}
 	}
 
 	if len(args) > 1 {
 		extraArguments := strings.Join(args[1:], " ")
-		return fmt.Errorf("profile received too many arguments: %s", extraArguments)
+
+		return &messageError{
+			message: "profile received too many arguments: " + extraArguments,
+		}
 	}
 
 	return nil
@@ -209,11 +249,12 @@ func validateOfflineModel(profile string, model string) error {
 	}
 
 	if profile != config.ProfileOffline {
-		return fmt.Errorf("--model only applies to the offline profile")
+		return errModelRequiresOfflineProfile
 	}
 
 	if _, err := offlinemodel.Resolve(model); err != nil {
 		slog.Error("validate offline model failed", "model", model, "err", err)
+
 		return fmt.Errorf("validate offline model: %w", err)
 	}
 

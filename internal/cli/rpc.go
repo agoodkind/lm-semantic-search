@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -17,9 +17,19 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+var errNegativeSearchLimit = errors.New("limit must be non-negative")
+
 type protoMessage = proto.Message
 
 type rpcCall func(context.Context, pb.SemanticSearchDaemonServiceClient) (protoMessage, error)
+
+type messageError struct {
+	message string
+}
+
+func (err *messageError) Error() string {
+	return err.message
+}
 
 // resolveClientInfo builds the caller metadata every daemon RPC carries. It
 // owns the log line and the wrapping for that failure, so each command can
@@ -28,6 +38,7 @@ func resolveClientInfo() (*pb.ClientInfo, error) {
 	clientInfo, err := response.CurrentClientInfo()
 	if err != nil {
 		slog.Error("resolve client info failed", "err", err)
+
 		return nil, fmt.Errorf("resolve client info: %w", err)
 	}
 
@@ -35,16 +46,22 @@ func resolveClientInfo() (*pb.ClientInfo, error) {
 }
 
 // callDaemon dials the daemon, runs one RPC, and returns the raw proto reply.
-// It is the shared seam under callAndPrint and the interactive list view, so the
-// TUI can fetch records without the print step double-emitting output.
-func callDaemon(options cliOptions, call rpcCall) (protoMessage, error) {
+// It is the shared seam under callAndPrint and the interactive list view, so
+// the TUI can fetch records without the print step double-emitting output.
+func callDaemon[T protoMessage](
+	options cliOptions,
+	call func(context.Context, pb.SemanticSearchDaemonServiceClient) (T, error),
+) (T, error) {
+	var emptyReply T
+
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	connection, client, err := daemonclient.DialDaemon(ctx, options.socketPath)
 	if err != nil {
 		slog.Error("dial daemon failed", "socket_path", options.socketPath, "err", err)
-		return nil, fmt.Errorf("dial daemon: %w", err)
+
+		return emptyReply, fmt.Errorf("dial daemon: %w", err)
 	}
 
 	defer func() { _ = connection.Close() }()
@@ -52,7 +69,8 @@ func callDaemon(options cliOptions, call rpcCall) (protoMessage, error) {
 	result, err := call(ctx, client)
 	if err != nil {
 		slog.Error("daemon RPC failed", "socket_path", options.socketPath, "err", err)
-		return nil, formatCallError(err)
+
+		return emptyReply, formatCallError(err)
 	}
 
 	return result, nil
@@ -71,6 +89,7 @@ func printResponse(options cliOptions, result protoMessage) error {
 	formatted, err := response.FormatProto(options.outputMode, result)
 	if err != nil {
 		slog.Error("format response failed", "err", err)
+
 		return fmt.Errorf("format response: %w", err)
 	}
 
@@ -85,19 +104,19 @@ func printResponse(options cliOptions, result protoMessage) error {
 func formatCallError(err error) error {
 	grpcErr, ok := grpcstatus.FromError(err)
 	if ok {
-		return errors.New(grpcErr.Message())
+		return &messageError{message: grpcErr.Message()}
 	}
 
-	return errors.New(err.Error())
+	return &messageError{message: err.Error()}
 }
 
 func safeSearchLimit(limit int) (int32, error) {
 	if limit < 0 {
-		return 0, fmt.Errorf("limit must be non-negative")
+		return 0, errNegativeSearchLimit
 	}
 
 	if limit > math.MaxInt32 {
-		return 0, fmt.Errorf("limit %d exceeds int32", limit)
+		return 0, &messageError{message: fmt.Sprintf("limit %d exceeds int32", limit)}
 	}
 
 	return int32(limit), nil

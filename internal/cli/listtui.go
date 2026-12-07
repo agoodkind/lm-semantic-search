@@ -1,8 +1,7 @@
-package main
+package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"image/color"
 	"log/slog"
@@ -28,17 +27,22 @@ const (
 	defaultTermWidth = 120
 	maxNameWidth     = 22
 	statusWidth      = 13 // glyph + space + len("not indexed")
+	chromeRowCount   = 4  // header, rule, selected policy, footer
 	columnGap        = "  "
 )
 
 // runCodebaseListTUI fetches the tracked codebases once and drives the
-// interactive list. It runs only when stdout is a real terminal in human mode;
-// the piped, JSON, and single-line paths stay on callAndPrint. An empty registry
-// prints the daemon's plain text instead of launching an empty table.
+// interactive list. It runs only when stdout is a real terminal in human
+// mode; the piped, JSON, and single-line paths stay on callAndPrint. An
+// empty registry prints the daemon's plain text instead of launching an
+// empty table.
 func runCodebaseListTUI(options cliOptions) error {
-	result, err := callDaemon(
+	listResponse, err := callDaemon(
 		options,
-		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (protoMessage, error) {
+		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
+			*pb.ListIndexesResponse,
+			error,
+		) {
 			return client.ListIndexes(ctx, &pb.ListIndexesRequest{})
 		},
 	)
@@ -46,16 +50,12 @@ func runCodebaseListTUI(options cliOptions) error {
 		return err
 	}
 
-	listResponse, ok := result.(*pb.ListIndexesResponse)
-	if !ok {
-		return errors.New("unexpected response type from ListIndexes")
-	}
-
 	codebases := listResponse.GetIndexes()
 	if len(codebases) == 0 {
 		_, writeErr := fmt.Fprintln(os.Stdout, strings.TrimSpace(listResponse.GetDisplayText()))
 		if writeErr != nil {
 			slog.Error("write empty codebase list failed", "err", writeErr)
+
 			return fmt.Errorf("write empty list output: %w", writeErr)
 		}
 
@@ -65,6 +65,7 @@ func runCodebaseListTUI(options cliOptions) error {
 	program := tea.NewProgram(newListModel(options, codebases, listResponse.GetDependencyHealth()))
 	if _, runErr := program.Run(); runErr != nil {
 		slog.Error("run codebase list TUI failed", "err", runErr)
+
 		return fmt.Errorf("run codebase list: %w", runErr)
 	}
 
@@ -144,6 +145,7 @@ func (m listModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = false
 		if typed.err != nil {
 			m.err = typed.err
+
 			return m, nil
 		}
 
@@ -159,6 +161,20 @@ func (m listModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+// keyMatches reports whether the pressed key equals any of the given names,
+// keeping key handling as plain comparisons rather than a switch on a bare
+// string.
+func keyMatches(msg tea.KeyPressMsg, keys ...string) bool {
+	return slices.Contains(keys, msg.String())
+}
+
+func (m listModel) View() tea.View {
+	view := tea.NewView(m.renderContent())
+	view.AltScreen = true
+
+	return view
 }
 
 // handleTick reschedules the timer and, when the list view is idle, kicks off a
@@ -179,6 +195,7 @@ func (m listModel) applyRefresh(msg refreshedMsg) listModel {
 	m.refreshing = false
 	if msg.err != nil {
 		m.err = msg.err
+
 		return m
 	}
 
@@ -195,6 +212,7 @@ func (m listModel) applyRefresh(msg refreshedMsg) listModel {
 	for index, codebase := range m.codebases {
 		if codebase.GetId() == selectedID {
 			m.cursor = index
+
 			break
 		}
 	}
@@ -205,6 +223,7 @@ func (m listModel) applyRefresh(msg refreshedMsg) listModel {
 func (m listModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if keyMatches(msg, "ctrl+c", "q") {
 		m.quitting = true
+
 		return m, tea.Quit
 	}
 
@@ -229,6 +248,7 @@ func (m listModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case keyMatches(msg, "esc"):
 		m.quitting = true
+
 		return m, tea.Quit
 	case keyMatches(msg, "up", "k"):
 		return m.moveCursor(-1), nil
@@ -237,6 +257,7 @@ func (m listModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keyMatches(msg, "r"):
 		if !m.refreshing {
 			m.refreshing = true
+
 			return m, refreshCmd(m.options)
 		}
 
@@ -283,9 +304,10 @@ func (m listModel) clampOffset() listModel {
 	return m
 }
 
-// visibleRows is the number of data rows that fit between the header and footer.
+// visibleRows is the number of data rows that fit between the header and
+// footer.
 func (m listModel) visibleRows() int {
-	chromeRows := 4 // header, rule, selected policy, footer
+	chromeRows := chromeRowCount
 	if m.bannerLine() != "" {
 		chromeRows++
 	}
@@ -301,20 +323,6 @@ func (m listModel) visibleRows() int {
 	}
 
 	return rows
-}
-
-// keyMatches reports whether the pressed key equals any of the given names,
-// keeping key handling as plain comparisons rather than a switch on a bare
-// string.
-func keyMatches(msg tea.KeyPressMsg, keys ...string) bool {
-	return slices.Contains(keys, msg.String())
-}
-
-func (m listModel) View() tea.View {
-	view := tea.NewView(m.renderContent())
-	view.AltScreen = true
-
-	return view
 }
 
 func (m listModel) renderContent() string {
@@ -342,7 +350,7 @@ func (m listModel) detailView() string {
 
 func (m listModel) listView() string {
 	widths := m.columnWidths()
-	lines := make([]string, 0, m.visibleRows()+4)
+	lines := make([]string, 0, m.visibleRows()+chromeRowCount)
 	if banner := m.bannerLine(); banner != "" {
 		lines = append(lines, banner)
 	}
@@ -364,9 +372,9 @@ func (m listModel) listView() string {
 }
 
 // bannerLine renders the degraded-dependency banner above the table when the
-// daemon reports a shared-dependency outage, so the interactive list carries the
-// same warning as the piped surfaces. The headline comes from the single status
-// vocabulary; an empty string means the dependencies are healthy.
+// daemon reports a shared-dependency outage, so the interactive list carries
+// the same warning as the piped surfaces. The headline comes from the single
+// status vocabulary; an empty string means the dependencies are healthy.
 func (m listModel) bannerLine() string {
 	if m.health == nil || !m.health.GetDegraded() {
 		return ""
@@ -409,7 +417,7 @@ func (m listModel) headerLine(widths colWidths) string {
 func (m listModel) renderRow(codebase *pb.Codebase, selected bool, widths colWidths) string {
 	name := padTo(fitTail(filepath.Base(codebase.GetCanonicalPath()), widths.name), widths.name)
 	files := padLeftTo(fileCountCell(codebase), widths.files)
-	id := padTo(fitTail(codebase.GetId(), widths.id), widths.id)
+	idCell := padTo(fitTail(codebase.GetId(), widths.id), widths.id)
 	pathCell := padTo(fitHead(codebase.GetCanonicalPath(), widths.path), widths.path)
 	status := codebase.GetDisplayStatus()
 	glyph := codebase.GetGlyphToken()
@@ -420,11 +428,14 @@ func (m listModel) renderRow(codebase *pb.Codebase, selected bool, widths colWid
 	var rowLine string
 	if selected {
 		rowLine = selectedStyle.Render(
-			"❯ " + strings.Join([]string{name, statusText, files, id, pathCell}, columnGap),
+			"❯ " + strings.Join([]string{name, statusText, files, idCell, pathCell}, columnGap),
 		)
 	} else {
 		statusCell := lipgloss.NewStyle().Foreground(statusColor(status)).Render(statusText)
-		rowLine = "  " + strings.Join([]string{name, statusCell, files, id, pathCell}, columnGap)
+		rowLine = "  " + strings.Join(
+			[]string{name, statusCell, files, idCell, pathCell},
+			columnGap,
+		)
 	}
 
 	tree := activeBreakdownLines(codebase)
@@ -523,10 +534,10 @@ func schedulingPolicyCell(codebase *pb.Codebase) string {
 
 func refreshCmd(options cliOptions) tea.Cmd {
 	return func() tea.Msg {
-		result, err := callDaemon(
+		listResponse, err := callDaemon(
 			options,
 			func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-				protoMessage,
+				*pb.ListIndexesResponse,
 				error,
 			) {
 				return client.ListIndexes(ctx, &pb.ListIndexesRequest{})
@@ -534,15 +545,6 @@ func refreshCmd(options cliOptions) tea.Cmd {
 		)
 		if err != nil {
 			return refreshedMsg{codebases: nil, health: nil, err: err}
-		}
-
-		listResponse, ok := result.(*pb.ListIndexesResponse)
-		if !ok {
-			return refreshedMsg{
-				codebases: nil,
-				health:    nil,
-				err:       errors.New("unexpected response type from ListIndexes"),
-			}
 		}
 
 		return refreshedMsg{
@@ -553,27 +555,19 @@ func refreshCmd(options cliOptions) tea.Cmd {
 	}
 }
 
-func loadDetailCmd(options cliOptions, id string) tea.Cmd {
+func loadDetailCmd(options cliOptions, codebaseID string) tea.Cmd {
 	return func() tea.Msg {
-		result, err := callDaemon(
+		indexResponse, err := callDaemon(
 			options,
 			func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-				protoMessage,
+				*pb.GetIndexResponse,
 				error,
 			) {
-				return client.GetIndex(ctx, &pb.GetIndexRequest{Path: id})
+				return client.GetIndex(ctx, &pb.GetIndexRequest{Path: codebaseID, Client: nil})
 			},
 		)
 		if err != nil {
 			return detailLoadedMsg{text: "", err: err}
-		}
-
-		indexResponse, ok := result.(*pb.GetIndexResponse)
-		if !ok {
-			return detailLoadedMsg{
-				text: "",
-				err:  errors.New("unexpected response type from GetIndex"),
-			}
 		}
 
 		return detailLoadedMsg{text: indexResponse.GetDisplayText(), err: nil}
@@ -625,9 +619,9 @@ func statusColor(status string) color.Color {
 }
 
 // fileCountCell returns the indexed-file count from the last successful run, or
-// a hyphen placeholder when the codebase has never completed a run. A discovered
-// worktree has no run yet, so it shows its reuse forecast (♻N sibling
-// collections) instead, signalling that its pending build is cheap.
+// a hyphen placeholder when the codebase has never completed a run. A
+// discovered worktree has no run yet, so it shows its reuse forecast (♻N
+// sibling collections) instead, signalling that its pending build is cheap.
 func fileCountCell(codebase *pb.Codebase) string {
 	if codebase.GetDisplayStatus() == "discovered" {
 		if reuse := codebase.GetReuseSiblingCount(); reuse > 0 {
