@@ -1310,7 +1310,7 @@ func TestConvergeViaWatcherHeartbeatsSlowPresentPathWithoutDuplicateProgressJour
 	synctest.Test(
 		t,
 		func(t *testing.T) {
-			manager, cfg, repoPath := newTestManager(t)
+			manager, cfg, repoPath := newTestManagerWithoutActivity(t)
 			codebase := seedConvergeCodebase(t, manager, repoPath)
 
 			const pathCount = 256

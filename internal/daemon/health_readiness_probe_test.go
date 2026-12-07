@@ -283,7 +283,7 @@ func TestReadinessProbeIsBoundedByADeadline(t *testing.T) {
 	synctest.Test(
 		t,
 		func(t *testing.T) {
-			manager, _, repoPath := newTestManager(t)
+			manager, _, repoPath := newTestManagerWithoutActivity(t)
 			canonicalPath, err := filepath.EvalSymlinks(repoPath)
 			if err != nil {
 				t.Fatalf("EvalSymlinks returned error: %v", err)

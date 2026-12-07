@@ -358,7 +358,7 @@ func TestRunJobAsyncRetriesRunningStatePersistence(t *testing.T) {
 	synctest.Test(
 		t,
 		func(t *testing.T) {
-			manager, _, repoPath := newTestManager(t)
+			manager, _, repoPath := newTestManagerWithoutActivity(t)
 			job := newQueuedJob(
 				"cb-run-persistence-retry",
 				repoPath,
@@ -468,7 +468,7 @@ func TestRunJobAsyncStopsAfterPersistentRunningStateFailure(t *testing.T) {
 	synctest.Test(
 		t,
 		func(t *testing.T) {
-			manager, _, repoPath := newTestManager(t)
+			manager, _, repoPath := newTestManagerWithoutActivity(t)
 			job := newQueuedJob(
 				"cb-run-persistence-exhausted",
 				repoPath,
