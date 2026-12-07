@@ -13,8 +13,10 @@ func (service *Service) collectionStore() *milvusstore.Store {
 	return milvusstore.New(
 		service.milvus,
 		milvusstore.Options{
-			Hybrid:         service.cfg.HybridMode,
-			EmbeddingModel: service.cfg.EmbeddingModel,
+			Hybrid:            service.cfg.HybridMode,
+			EmbeddingModel:    service.cfg.EmbeddingModel,
+			DenseSearchParams: nil,
+			DenseIndex:        nil,
 		},
 	)
 }

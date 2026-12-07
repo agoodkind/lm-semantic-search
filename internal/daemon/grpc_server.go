@@ -617,6 +617,8 @@ func (server *GRPCServer) GetIndex(
 	maintenance := server.manager.Maintenance()
 	searchable := computeSearchable(searchableEligible, health.Mode, readiness, maintenance.Enabled)
 	response := &pb.GetIndexResponse{
+		Codebase:            nil,
+		ActiveJob:           nil,
 		Tracked:             found,
 		Classification:      pbconv.ToPathClassification(classification),
 		DependencyHealth:    toDependencyHealth(health),
@@ -681,7 +683,11 @@ func (server *GRPCServer) ListJobs(
 	activeEntries := make([]view.JobEntryView, 0, len(jobs))
 	terminalEntries := make([]view.JobEntryView, 0, len(jobs))
 
-	response := &pb.ListJobsResponse{Jobs: make([]*pb.Job, 0, len(jobs))}
+	response := &pb.ListJobsResponse{
+		Jobs:             make([]*pb.Job, 0, len(jobs)),
+		DisplayText:      "",
+		DependencyHealth: nil,
+	}
 	for _, job := range jobs {
 		response.Jobs = append(
 			response.Jobs,
@@ -882,6 +888,7 @@ func (server *GRPCServer) Doctor(
 
 	response := &pb.DoctorResponse{
 		Diagnostics: make([]*pb.Diagnostic, 0, len(diagnostics)),
+		DisplayText: "",
 	}
 	for _, diagnostic := range diagnostics {
 		response.Diagnostics = append(

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -21,13 +21,15 @@ import (
 
 var dialDaemon = daemonclient.DialDaemon
 
+var errUpdateRequiresSubcommand = errors.New("update requires a subcommand")
+
 func newUpdateCmd(options *rootOptions) *cobra.Command {
 	update := &cobra.Command{
 		Use:   "update",
 		Short: "Check and apply release updates",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return errors.New("update requires a subcommand")
+			return errUpdateRequiresSubcommand
 		},
 	}
 	update.AddCommand(newUpdateCheckCmd())
@@ -60,12 +62,14 @@ func newUpdateCheckCmd() *cobra.Command {
 			)
 			if err != nil {
 				slog.Error("build update check options failed", "err", err)
+
 				return fmt.Errorf("build update check options: %w", err)
 			}
 
 			result, err := selfupdate.Check(commandContext(cmd), option)
 			if err != nil {
 				slog.Error("check update failed", "err", err)
+
 				return fmt.Errorf("check update: %w", err)
 			}
 
@@ -86,11 +90,13 @@ func newUpdateApplyCmd(options *rootOptions) *cobra.Command {
 			result, err := updateopts.ApplyAll(commandContext(cmd), defaultUpdateOverrides(dryRun))
 			if err != nil {
 				slog.Error("apply update failed", "err", err)
+
 				return fmt.Errorf("apply update: %w", err)
 			}
 
 			if !result.UpdateAvailable {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "lm-semantic-search: already current")
+
 				return nil
 			}
 
@@ -112,6 +118,7 @@ func newUpdateApplyCmd(options *rootOptions) *cobra.Command {
 			restarted, err := requestDaemonShutdown(commandContext(cmd), options.socketPath)
 			if err != nil {
 				slog.Error("restart daemon after update failed", "err", err)
+
 				return fmt.Errorf("restart daemon after update: %w", err)
 			}
 
@@ -144,20 +151,35 @@ func newUpdateApplyCmd(options *rootOptions) *cobra.Command {
 
 func newUpdateStatusCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "status",
+		Use:   statusCommandName,
 		Short: "Show update state",
 		Args:  requireNoArgs("update status"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			statePath, err := updateopts.StatePath(defaultUpdateOverrides(false))
 			if err != nil {
 				slog.Error("resolve update state path failed", "err", err)
+
 				return fmt.Errorf("resolve update state path: %w", err)
 			}
 
 			state, err := selfupdate.LoadState(statePath)
 			if err != nil {
 				if os.IsNotExist(err) {
-					printUpdateStatus(cmd, selfupdate.State{})
+					printUpdateStatus(
+						cmd,
+						selfupdate.State{
+							LastCheckAt:        time.Time{},
+							NextCheckAt:        time.Time{},
+							LatestTag:          "",
+							AppliedTag:         "",
+							InstalledVersion:   "",
+							InstalledCommit:    "",
+							InstalledBuildHash: "",
+							LastResult:         "",
+							LastError:          "",
+						},
+					)
+
 					return nil
 				}
 
@@ -188,6 +210,7 @@ func printCheckResult(cmd *cobra.Command, result selfupdate.CheckResult) {
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "asset:           "+result.AssetName)
 	if result.UpdateAvailable {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "update available: yes")
+
 		return
 	}
 

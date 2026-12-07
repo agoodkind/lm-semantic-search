@@ -93,13 +93,14 @@ func OptionsForInstallDir(installDir string, overrides Overrides) ([]selfupdate.
 		options = append(
 			options,
 			selfupdate.Options{
-				Config:      configForBinary(binary),
-				Client:      overrides.Client,
-				InstallPath: filepath.Join(installDir, binary),
-				CacheDir:    cacheDir,
-				StatePath:   statePath,
-				DryRun:      overrides.DryRun,
-				Log:         overrides.Log,
+				Config:         configForBinary(binary),
+				Client:         overrides.Client,
+				InstallPath:    filepath.Join(installDir, binary),
+				CacheDir:       cacheDir,
+				StatePath:      statePath,
+				DryRun:         overrides.DryRun,
+				Log:            overrides.Log,
+				RequiredAssets: nil,
 			},
 		)
 	}
@@ -223,17 +224,23 @@ func ApplyAll(ctx context.Context, overrides Overrides) (ApplyAllResult, error) 
 
 func configForBinary(binary string) selfupdate.Config {
 	return selfupdate.Config{
-		Repo:             repository,
-		Binary:           binary,
-		CurrentVersion:   version.Version,
-		CurrentCommit:    version.Commit,
-		CurrentBuildHash: version.BuildHash(),
-		CurrentDirty:     isLocalBuild(version.Version, version.Dirty == "true"),
-		AllowPrerelease:  nil,
-		Interval:         24 * time.Hour,
-		APIBaseURLEnv:    updateAPIBaseURLEnv,
-		ValidateArgs:     []string{"version"},
-		ValidateMatch:    "version:",
+		Repo:              repository,
+		Binary:            binary,
+		CurrentVersion:    version.Version,
+		CurrentCommit:     version.Commit,
+		CurrentBuildHash:  version.BuildHash(),
+		CurrentDirty:      isLocalBuild(version.Version, version.Dirty == "true"),
+		AllowPrerelease:   nil,
+		Interval:          24 * time.Hour,
+		SignerWorkflowURI: "",
+		APIBaseURL:        "",
+		APIBaseURLEnv:     updateAPIBaseURLEnv,
+		AuthToken:         "",
+		ValidateArgs:      []string{"version"},
+		ValidateMatch:     "version:",
+		ValidateEnv:       nil,
+		MaxDownloadBytes:  0,
+		MaxBinaryBytes:    0,
 	}
 }
 

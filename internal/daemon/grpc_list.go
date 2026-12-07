@@ -25,7 +25,9 @@ func (server *GRPCServer) ListIndexes(
 	server.manager.refreshDependencyHealth(ctx)
 	views := server.manager.ListIndexesView()
 	response := &pb.ListIndexesResponse{
-		Indexes: make([]*pb.Codebase, 0, len(views)),
+		Indexes:          make([]*pb.Codebase, 0, len(views)),
+		DisplayText:      "",
+		DependencyHealth: nil,
 	}
 
 	rows := make([]view.CodebaseRowView, 0, len(views))

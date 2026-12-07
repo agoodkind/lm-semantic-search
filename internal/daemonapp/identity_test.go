@@ -1,4 +1,4 @@
-package main
+package daemonapp
 
 import (
 	"context"
@@ -18,6 +18,7 @@ func (handler *identityCaptureHandler) Enabled(context.Context, slog.Level) bool
 
 func (handler *identityCaptureHandler) Handle(_ context.Context, record slog.Record) error {
 	handler.record = record.Clone()
+
 	return nil
 }
 

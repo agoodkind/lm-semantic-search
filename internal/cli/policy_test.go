@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -61,6 +61,7 @@ func (server *policyCommandServer) UpdateCodebasePolicy(
 	request *pb.UpdateCodebasePolicyRequest,
 ) (*pb.UpdateCodebasePolicyResponse, error) {
 	server.updateRequests <- proto.Clone(request).(*pb.UpdateCodebasePolicyRequest)
+
 	return &pb.UpdateCodebasePolicyResponse{DisplayText: "policy updated"}, nil
 }
 

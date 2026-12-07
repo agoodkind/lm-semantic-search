@@ -146,7 +146,7 @@ func mcpClientInfo() *pb.ClientInfo {
 		workingDir = ""
 	}
 
-	return &pb.ClientInfo{Name: "mcp", CallerCwd: workingDir}
+	return &pb.ClientInfo{Name: "mcp", Pid: 0, CallerCwd: workingDir}
 }
 
 func registerIndexTool(mcpServer *server.MCPServer, socketPath string, outputMode response.Mode) {
@@ -208,59 +208,66 @@ func registerIndexTool(mcpServer *server.MCPServer, socketPath string, outputMod
 				),
 			),
 		),
-		wrapTool(
-			"index_codebase",
-			func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				absolutePath, errResult, ok := requireNonEmptyArg(req, "absolutePath")
-				if !ok {
-					return errResult, nil
-				}
-
-				schedulingPolicy, err := indexSchedulingPolicyPatch(ctx, req)
-				if err != nil {
-					return toolErrorResult(err.Error()), nil
-				}
-
-				startRequest := &pb.StartIndexRequest{
-					Path:              absolutePath,
-					Force:             req.GetBool("force", false),
-					IgnorePatterns:    req.GetStringSlice("ignorePatterns", []string{}),
-					IncludeSubmodules: req.GetStringSlice("includeSubmodules", []string{}),
-					Splitter:          &pb.SplitterConfig{Type: req.GetString("splitter", "")},
-					Client:            mcpClientInfo(),
-					SchedulingPolicy:  schedulingPolicy,
-					SourcePath:        req.GetString("sourcePath", ""),
-					StartingCommit:    req.GetString("startingCommit", ""),
-				}
-				if !req.GetBool("wait", false) {
-					return callDaemonTool(
-						ctx,
-						socketPath,
-						outputMode,
-						func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-							proto.Message,
-							error,
-						) {
-							return client.StartIndex(ctx, startRequest)
-						},
-					)
-				}
-
-				timeoutSeconds := req.GetInt("wait_timeout_seconds", defaultIndexWaitSeconds)
-				if timeoutSeconds <= 0 {
-					timeoutSeconds = defaultIndexWaitSeconds
-				}
-
-				return callDaemonIndexAndWait(
-					ctx,
-					socketPath,
-					outputMode,
-					startRequest,
-					time.Duration(timeoutSeconds)*time.Second,
-				)
-			},
-		),
+		wrapTool("index_codebase", indexCodebaseHandler(socketPath, outputMode)),
 	)
+}
+
+func indexCodebaseHandler(socketPath string, outputMode response.Mode) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		absolutePath, errResult, ok := requireNonEmptyArg(req, "absolutePath")
+		if !ok {
+			return errResult, nil
+		}
+
+		schedulingPolicy, err := indexSchedulingPolicyPatch(ctx, req)
+		if err != nil {
+			return toolErrorResult(err.Error()), nil
+		}
+
+		startRequest := &pb.StartIndexRequest{
+			Path:              absolutePath,
+			Force:             req.GetBool("force", false),
+			IgnorePatterns:    req.GetStringSlice("ignorePatterns", []string{}),
+			IncludeSubmodules: req.GetStringSlice("includeSubmodules", []string{}),
+			Splitter: &pb.SplitterConfig{
+				Type:      req.GetString("splitter", ""),
+				ChunkSize: 0,
+				Overlap:   0,
+			},
+			Client:           mcpClientInfo(),
+			MaxJobChunks:     0,
+			MaxJobBytes:      0,
+			SchedulingPolicy: schedulingPolicy,
+			SourcePath:       req.GetString("sourcePath", ""),
+			StartingCommit:   req.GetString("startingCommit", ""),
+		}
+		if !req.GetBool("wait", false) {
+			return callDaemonTool(
+				ctx,
+				socketPath,
+				outputMode,
+				func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
+					proto.Message,
+					error,
+				) {
+					return client.StartIndex(ctx, startRequest)
+				},
+			)
+		}
+
+		timeoutSeconds := req.GetInt("wait_timeout_seconds", defaultIndexWaitSeconds)
+		if timeoutSeconds <= 0 {
+			timeoutSeconds = defaultIndexWaitSeconds
+		}
+
+		return callDaemonIndexAndWait(
+			ctx,
+			socketPath,
+			outputMode,
+			startRequest,
+			time.Duration(timeoutSeconds)*time.Second,
+		)
+	}
 }
 
 func registerClearTool(mcpServer *server.MCPServer, socketPath string, outputMode response.Mode) {

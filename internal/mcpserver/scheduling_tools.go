@@ -26,7 +26,11 @@ func indexSchedulingPolicyPatch(
 	request mcp.CallToolRequest,
 ) (*pb.SchedulingPolicyPatch, error) {
 	arguments := request.GetArguments()
-	patch := &pb.SchedulingPolicyPatch{}
+	patch := &pb.SchedulingPolicyPatch{
+		Priority:         nil,
+		Quiet:            nil,
+		IdleAfterSeconds: nil,
+	}
 	changed := false
 
 	if rawPriority, found := arguments["priority"]; found {

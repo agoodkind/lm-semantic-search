@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -10,13 +10,18 @@ import (
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
 )
 
+var (
+	errDaemonRequiresSubcommand   = errors.New("daemon requires a subcommand")
+	errMaintenanceRequiresOnOrOff = errors.New("daemon maintenance requires on or off")
+)
+
 func newDaemonCmd(options *rootOptions) *cobra.Command {
 	daemon := &cobra.Command{
 		Use:   "daemon",
 		Short: "Inspect and control the local daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return errors.New("daemon requires a subcommand")
+			return errDaemonRequiresSubcommand
 		},
 	}
 	daemon.AddCommand(newDaemonStatusCmd(options))
@@ -48,7 +53,7 @@ func newDaemonMaintenanceCmd(options *rootOptions) *cobra.Command {
 		),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return errors.New("daemon maintenance requires on or off")
+			return errMaintenanceRequiresOnOrOff
 		},
 	}
 	maintenance.AddCommand(newDaemonMaintenanceOnCmd(options))
@@ -132,7 +137,7 @@ func newDaemonMaintenanceOffCmd(options *rootOptions) *cobra.Command {
 
 func newDaemonStatusCmd(options *rootOptions) *cobra.Command {
 	return &cobra.Command{
-		Use:     "status",
+		Use:     statusCommandName,
 		Short:   "Show daemon build and runtime status",
 		Args:    requireNoArgs("daemon status"),
 		Example: "  lm-semantic-search daemon status\n",

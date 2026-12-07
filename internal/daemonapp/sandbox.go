@@ -1,7 +1,8 @@
-package main
+package daemonapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,6 +26,8 @@ const (
 	sandboxRootParent  = "/tmp"
 	sandboxDirMode     = 0o700
 )
+
+var errSandboxRootPathMissing = errors.New("requires a directory path")
 
 // runSandbox serves a throwaway daemon rooted in its own directory and returns
 // when the process stops. It starts no child and writes no pid file, so nothing
@@ -87,10 +90,10 @@ func runSandbox(rootContext context.Context, arguments []string) error {
 	return serve(serveContext, resolved, updateSchedulerNever)
 }
 
-// resolveSandboxRoot returns the directory to root the daemon in and whether the
-// caller named it. A named root survives the run, because deleting a directory
-// somebody chose would destroy state they meant to keep.
-func resolveSandboxRoot(arguments []string) (root string, keepRoot bool, err error) {
+// resolveSandboxRoot returns the directory to root the daemon in and whether
+// the caller named it. A named root survives the run, because deleting a
+// directory somebody chose would destroy state they meant to keep.
+func resolveSandboxRoot(arguments []string) (string, bool, error) {
 	supplied, err := parseSandboxRootFlag(arguments)
 	if err != nil {
 		return "", false, err
@@ -100,11 +103,13 @@ func resolveSandboxRoot(arguments []string) (root string, keepRoot bool, err err
 		absolute, absErr := filepath.Abs(supplied)
 		if absErr != nil {
 			slog.Error("resolve sandbox root failed", "path", supplied, "err", absErr)
+
 			return "", false, fmt.Errorf("resolve sandbox root %s: %w", supplied, absErr)
 		}
 
 		if mkErr := store.EnsureDir(absolute); mkErr != nil {
 			slog.Error("create sandbox root failed", "path", absolute, "err", mkErr)
+
 			return "", false, fmt.Errorf("create sandbox root %s: %w", absolute, mkErr)
 		}
 
@@ -114,6 +119,7 @@ func resolveSandboxRoot(arguments []string) (root string, keepRoot bool, err err
 	created, tempErr := os.MkdirTemp(sandboxRootParent, sandboxRootPattern)
 	if tempErr != nil {
 		slog.Error("create sandbox root failed", "parent", sandboxRootParent, "err", tempErr)
+
 		return "", false, fmt.Errorf("create sandbox root under %s: %w", sandboxRootParent, tempErr)
 	}
 
@@ -124,9 +130,9 @@ func resolveSandboxRoot(arguments []string) (root string, keepRoot bool, err err
 	return created, false, nil
 }
 
-// parseSandboxRootFlag reads the one flag this command owns. Every other setting
-// arrives through the environment and the daemon's existing flags, so this
-// understands nothing else on purpose.
+// parseSandboxRootFlag reads the one flag this command owns. Every other
+// setting arrives through the environment and the daemon's existing
+// flags, so this understands nothing else on purpose.
 func parseSandboxRootFlag(arguments []string) (string, error) {
 	for index := range arguments {
 		argument := arguments[index]
@@ -139,7 +145,7 @@ func parseSandboxRootFlag(arguments []string) (string, error) {
 		}
 
 		if index+1 >= len(arguments) {
-			err := fmt.Errorf("%s requires a directory path", sandboxRootFlag)
+			err := fmt.Errorf("%s %w", sandboxRootFlag, errSandboxRootPathMissing)
 			slog.Error("parse sandbox arguments failed", "err", err)
 
 			return "", err
@@ -169,10 +175,12 @@ func removeSandboxRoot(root string) {
 	if filepath.Dir(cleaned) != sandboxRootParent ||
 		!strings.HasPrefix(filepath.Base(cleaned), sandboxRootPattern) {
 		slog.Warn("refusing to remove a path this sandbox did not create", "path", cleaned)
+
 		return
 	}
 
-	if err := os.RemoveAll(cleaned); err != nil {
+	target := filepath.Join(sandboxRootParent, filepath.Base(cleaned))
+	if err := os.RemoveAll(target); err != nil {
 		slog.Warn("remove sandbox root failed", "path", cleaned, "err", err)
 	}
 }
@@ -207,12 +215,14 @@ func writeSandboxBanner(
 	for _, line := range lines {
 		if _, err := fmt.Fprintf(writer, "%-9s %s\n", line.label, line.value); err != nil {
 			slog.Error("write sandbox banner failed", "err", err)
+
 			return fmt.Errorf("write sandbox banner: %w", err)
 		}
 	}
 
 	if _, err := fmt.Fprint(writer, "serving. ctrl-c to stop.\n"); err != nil {
 		slog.Error("write sandbox banner failed", "err", err)
+
 		return fmt.Errorf("write sandbox banner: %w", err)
 	}
 

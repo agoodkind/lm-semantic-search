@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -16,6 +16,28 @@ import (
 	"goodkind.io/lm-semantic-search/internal/response"
 	"goodkind.io/lm-semantic-search/internal/wait"
 )
+
+const (
+	pathOrIDArgumentHelp = "  PATH|ID    A codebase path, a symlink to it, or its codebase id"
+	defaultWaitTimeout   = 5 * time.Minute
+	defaultSearchLimit   = 10
+)
+
+var (
+	errWaitFlagRequiresHumanOutput = errors.New("--wait requires human output mode")
+	errWaitRequiresHumanOutput     = errors.New("wait requires human output mode")
+)
+
+type codebaseIndexFlagValues struct {
+	force             bool
+	splitterType      string
+	ignorePatterns    []string
+	includeSubmodules []string
+	sourcePath        string
+	startingCommit    string
+	waitTimeout       time.Duration
+	scheduling        schedulingFlagValues
+}
 
 func newCodebaseCmd(options *rootOptions) *cobra.Command {
 	codebase := &cobra.Command{
@@ -78,8 +100,8 @@ func newCodebaseStatusCmd(options *rootOptions) *cobra.Command {
 			[]string{
 				"Show indexing status for one codebase path.",
 				"",
-				"Arguments:",
-				"  PATH|ID    A codebase path, a symlink to it, or its codebase id",
+				argumentsHeading,
+				pathOrIDArgumentHelp,
 			},
 			"\n",
 		),
@@ -113,14 +135,20 @@ func newCodebaseStatusCmd(options *rootOptions) *cobra.Command {
 }
 
 func newCodebaseIndexCmd(options *rootOptions) *cobra.Command {
-	var force bool
-	var splitterType string
-	var ignorePatterns []string
-	var includeSubmodules []string
-	var sourcePath string
-	var startingCommit string
-	var waitTimeout time.Duration
-	var schedulingFlags schedulingFlagValues
+	flagValues := &codebaseIndexFlagValues{
+		force:             false,
+		splitterType:      "",
+		ignorePatterns:    nil,
+		includeSubmodules: nil,
+		sourcePath:        "",
+		startingCommit:    "",
+		waitTimeout:       0,
+		scheduling: schedulingFlagValues{
+			priority:  "",
+			quiet:     false,
+			idleAfter: 0,
+		},
+	}
 
 	cmd := &cobra.Command{
 		Use:   "index PATH|ID",
@@ -129,8 +157,8 @@ func newCodebaseIndexCmd(options *rootOptions) *cobra.Command {
 			[]string{
 				"Start background indexing for one codebase.",
 				"",
-				"Arguments:",
-				"  PATH|ID    A codebase path, a symlink to it, or its codebase id",
+				argumentsHeading,
+				pathOrIDArgumentHelp,
 			},
 			"\n",
 		),
@@ -150,33 +178,21 @@ func newCodebaseIndexCmd(options *rootOptions) *cobra.Command {
 			}
 
 			cliOpts := options.cliOptions()
-			if waitTimeout > 0 && cliOpts.outputMode != response.ModeHuman {
-				return errors.New("--wait requires human output mode")
+			if flagValues.waitTimeout > 0 && cliOpts.outputMode != response.ModeHuman {
+				return errWaitFlagRequiresHumanOutput
 			}
 
-			schedulingPolicy, err := schedulingPolicyPatch(cmd, schedulingFlags)
+			schedulingPolicy, err := schedulingPolicyPatch(cmd, flagValues.scheduling)
 			if err != nil {
 				return err
 			}
 
-			request := &pb.StartIndexRequest{
-				Path:              args[0],
-				Force:             force,
-				IgnorePatterns:    ignorePatterns,
-				IncludeSubmodules: includeSubmodules,
-				Client:            clientInfo,
-				SchedulingPolicy:  schedulingPolicy,
-				SourcePath:        sourcePath,
-				StartingCommit:    startingCommit,
-			}
-			if splitterType != "" {
-				request.Splitter = &pb.SplitterConfig{Type: splitterType}
-			}
+			request := newStartIndexRequest(args[0], clientInfo, flagValues, schedulingPolicy)
 
 			result, err := callDaemon(
 				cliOpts,
 				func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-					protoMessage,
+					*pb.StartIndexResponse,
 					error,
 				) {
 					return client.StartIndex(ctx, request)
@@ -190,49 +206,87 @@ func newCodebaseIndexCmd(options *rootOptions) *cobra.Command {
 				return err
 			}
 
-			if waitTimeout > 0 {
-				started, ok := result.(*pb.StartIndexResponse)
-				if !ok {
-					return nil
-				}
-
-				return watchJob(cliOpts, started.GetJobId(), waitTimeout)
+			if flagValues.waitTimeout > 0 {
+				return watchJob(cliOpts, result.GetJobId(), flagValues.waitTimeout)
 			}
 
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "force reindex even if already indexed")
-	cmd.Flags().StringVar(&splitterType, "splitter", "", "splitter type: ast|langchain")
-	cmd.Flags().StringArrayVar(&ignorePatterns, "ignore", nil, "ignore pattern to exclude")
-	cmd.Flags().StringArrayVar(
-		&includeSubmodules,
+	flagValues.addFlags(cmd)
+
+	return cmd
+}
+
+func (values *codebaseIndexFlagValues) addFlags(command *cobra.Command) {
+	command.Flags().BoolVar(&values.force, "force", false, "force reindex even if already indexed")
+	command.Flags().StringVar(&values.splitterType, "splitter", "", "splitter type: ast|langchain")
+	command.Flags().StringArrayVar(
+		&values.ignorePatterns,
+		"ignore",
+		nil,
+		"ignore pattern to exclude",
+	)
+	command.Flags().StringArrayVar(
+		&values.includeSubmodules,
 		"include-submodule",
 		nil,
 		"submodule name or path to include",
 	)
-	cmd.Flags().StringVar(
-		&sourcePath,
+	command.Flags().StringVar(
+		&values.sourcePath,
 		"source-path",
 		"",
-		"Record the source worktree path or codebase identifier in the same Git repository. Omit the flag to preserve the stored source.",
+		"Record the source worktree path or codebase identifier in the same Git repository. "+
+			"Omit the flag to preserve the stored source.",
 	)
-	cmd.Flags().StringVar(
-		&startingCommit,
+	command.Flags().StringVar(
+		&values.startingCommit,
 		"starting-commit",
 		"",
-		"Record the known starting commit. The daemon rejects the request when the target has no stored source path and the request supplies no source path. Omit the flag to preserve the stored value.",
+		"Record the known starting commit. "+
+			"The daemon rejects the request when the target has no stored source path "+
+			"and the request supplies no source path. "+
+			"Omit the flag to preserve the stored value.",
 	)
-	cmd.Flags().DurationVar(
-		&waitTimeout,
+	command.Flags().DurationVar(
+		&values.waitTimeout,
 		"wait",
 		0,
 		"attach to the job and render progress; value needs the = form (--wait=30s), bare --wait uses 5m",
 	)
-	cmd.Flags().Lookup("wait").NoOptDefVal = "5m"
-	schedulingFlags.addFlags(cmd)
+	command.Flags().Lookup("wait").NoOptDefVal = "5m"
+	values.scheduling.addFlags(command)
+}
 
-	return cmd
+func newStartIndexRequest(
+	path string,
+	clientInfo *pb.ClientInfo,
+	flagValues *codebaseIndexFlagValues,
+	schedulingPolicy *pb.SchedulingPolicyPatch,
+) *pb.StartIndexRequest {
+	request := &pb.StartIndexRequest{
+		Path:              path,
+		Force:             flagValues.force,
+		Splitter:          nil,
+		IgnorePatterns:    flagValues.ignorePatterns,
+		Client:            clientInfo,
+		IncludeSubmodules: flagValues.includeSubmodules,
+		MaxJobChunks:      0,
+		MaxJobBytes:       0,
+		SchedulingPolicy:  schedulingPolicy,
+		SourcePath:        flagValues.sourcePath,
+		StartingCommit:    flagValues.startingCommit,
+	}
+	if flagValues.splitterType != "" {
+		request.Splitter = &pb.SplitterConfig{
+			Type:      flagValues.splitterType,
+			ChunkSize: 0,
+			Overlap:   0,
+		}
+	}
+
+	return request
 }
 
 func newCodebaseSyncCmd(options *rootOptions) *cobra.Command {
@@ -246,8 +300,8 @@ func newCodebaseSyncCmd(options *rootOptions) *cobra.Command {
 			[]string{
 				"Start an incremental sync for one tracked codebase.",
 				"",
-				"Arguments:",
-				"  PATH|ID    A codebase path, a symlink to it, or its codebase id",
+				argumentsHeading,
+				pathOrIDArgumentHelp,
 			},
 			"\n",
 		),
@@ -266,7 +320,7 @@ func newCodebaseSyncCmd(options *rootOptions) *cobra.Command {
 
 			cliOpts := options.cliOptions()
 			if waitTimeout > 0 && cliOpts.outputMode != response.ModeHuman {
-				return errors.New("--wait requires human output mode")
+				return errWaitFlagRequiresHumanOutput
 			}
 
 			schedulingPolicy, err := schedulingPolicyPatch(cmd, schedulingFlags)
@@ -277,7 +331,7 @@ func newCodebaseSyncCmd(options *rootOptions) *cobra.Command {
 			result, err := callDaemon(
 				cliOpts,
 				func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-					protoMessage,
+					*pb.SyncIndexResponse,
 					error,
 				) {
 					return client.SyncIndex(
@@ -299,12 +353,7 @@ func newCodebaseSyncCmd(options *rootOptions) *cobra.Command {
 			}
 
 			if waitTimeout > 0 {
-				started, ok := result.(*pb.SyncIndexResponse)
-				if !ok {
-					return nil
-				}
-
-				return watchJob(cliOpts, started.GetJobId(), waitTimeout)
+				return watchJob(cliOpts, result.GetJobId(), waitTimeout)
 			}
 
 			return nil
@@ -337,8 +386,8 @@ func newCodebaseWaitCmd(options *rootOptions) *cobra.Command {
 				"command is interrupted. The operation is read-only and never starts",
 				"or mutates an index.",
 				"",
-				"Arguments:",
-				"  PATH|ID    A codebase path, a symlink to it, or its codebase id",
+				argumentsHeading,
+				pathOrIDArgumentHelp,
 			},
 			"\n",
 		),
@@ -353,7 +402,7 @@ func newCodebaseWaitCmd(options *rootOptions) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cliOpts := options.cliOptions()
 			if cliOpts.outputMode != response.ModeHuman {
-				return errors.New("wait requires human output mode")
+				return errWaitRequiresHumanOutput
 			}
 
 			result, err := wait.ForIndexStatus(
@@ -386,7 +435,7 @@ func newCodebaseWaitCmd(options *rootOptions) *cobra.Command {
 			return printResponse(cliOpts, result)
 		},
 	}
-	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", 5*time.Minute, "timeout for waiting")
+	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", defaultWaitTimeout, "timeout for waiting")
 
 	return cmd
 }
@@ -402,13 +451,16 @@ func newCodebaseSearchCmd(options *rootOptions) *cobra.Command {
 			[]string{
 				"Search one indexed codebase.",
 				"",
-				"Arguments:",
-				"  PATH|ID    A codebase path, a symlink to it, or its codebase id",
+				argumentsHeading,
+				pathOrIDArgumentHelp,
 				"  QUERY      Natural-language search query",
 			},
 			"\n",
 		),
-		Args: requireExactArgs("codebase search requires PATH and QUERY", 2),
+		Args: requireExactArgs(
+			"codebase search requires PATH and QUERY",
+			pathAndValueArgumentCount,
+		),
 		Example: strings.Join(
 			[]string{
 				"  lm-semantic-search codebase search /abs/path/to/repo \"indexing flow\"",
@@ -447,7 +499,7 @@ func newCodebaseSearchCmd(options *rootOptions) *cobra.Command {
 			)
 		},
 	}
-	cmd.Flags().IntVar(&limit, "limit", 10, "maximum number of results")
+	cmd.Flags().IntVar(&limit, "limit", defaultSearchLimit, "maximum number of results")
 	cmd.Flags().StringArrayVar(&extensions, "extension", nil, "file extension filter")
 
 	return cmd
@@ -461,8 +513,8 @@ func newCodebaseClearCmd(options *rootOptions) *cobra.Command {
 			[]string{
 				"Clear one tracked codebase.",
 				"",
-				"Arguments:",
-				"  PATH|ID    A codebase path, a symlink to it, or its codebase id",
+				argumentsHeading,
+				pathOrIDArgumentHelp,
 			},
 			"\n",
 		),

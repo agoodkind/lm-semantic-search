@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"fmt"
@@ -28,6 +28,7 @@ func newInstallCmd() *cobra.Command {
 				executablePath, err := os.Executable()
 				if err != nil {
 					slog.Error("resolve executable path failed", "err", err)
+
 					return fmt.Errorf("resolve executable path: %w", err)
 				}
 
@@ -52,6 +53,7 @@ func newInstallCmd() *cobra.Command {
 				},
 			); err != nil {
 				slog.Error("install failed", "err", err)
+
 				return fmt.Errorf("install: %w", err)
 			}
 
