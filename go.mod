@@ -6,13 +6,14 @@ toolchain go1.27.4
 
 require (
 	charm.land/bubbletea/v2 v2.1.2
-	charm.land/lipgloss/v2 v2.0.6
+	charm.land/lipgloss/v2 v2.1.1
 	github.com/coder/hnsw v0.6.1
 	github.com/coreos/go-systemd/v22 v22.7.0
 	github.com/daulet/tokenizers v1.27.0
 	github.com/gertd/go-pluralize v0.2.1
 	github.com/git-pkgs/gitignore v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
+	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
 	github.com/mark3labs/mcp-go/v2 v2.0.0
 	github.com/milvus-io/milvus-proto/go-api/v3 v3.0.4
@@ -84,7 +85,6 @@ require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/renameio v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.32.0 // indirect
 	github.com/in-toto/attestation v1.2.0 // indirect
 	github.com/in-toto/in-toto-golang v0.11.0 // indirect
