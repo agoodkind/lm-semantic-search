@@ -6,14 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/clock"
 	"goodkind.io/lm-semantic-search/internal/metrics"
@@ -193,8 +195,12 @@ func newOpenAICompatibleProvider(
 		option.WithAPIKey(apiKey),
 		option.WithMaxRetries(0),
 	}
-	if strings.TrimSpace(baseURL) != "" {
-		requestOptions = append(requestOptions, option.WithBaseURL(baseURL))
+	trimmedBaseURL := strings.TrimSpace(baseURL)
+	if trimmedBaseURL != "" {
+		requestOptions = append(requestOptions, option.WithBaseURL(trimmedBaseURL))
+		if isLoopbackHTTPURL(trimmedBaseURL) {
+			requestOptions = append(requestOptions, option.WithUnsafeAllowHTTP())
+		}
 	}
 
 	return &openAICompatibleProvider{
@@ -204,6 +210,26 @@ func newOpenAICompatibleProvider(
 		client:         openai.NewClient(requestOptions...),
 		requestTimeout: requestTimeout,
 	}, nil
+}
+
+// isLoopbackHTTPURL reports whether rawURL is a plaintext HTTP URL targeting
+// localhost or a literal loopback IP address. openai-go v4 requires explicit
+// opt-in through [option.WithUnsafeAllowHTTP] before sending credentials to a
+// local HTTP endpoint such as a local embedding server or httptest server.
+func isLoopbackHTTPURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "http") || parsed.Opaque != "" {
+		return false
+	}
+
+	host := parsed.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
 }
 
 func (provider *openAICompatibleProvider) ProviderName() model.EmbeddingProvider {
@@ -501,9 +527,11 @@ func (provider *openAICompatibleProvider) embeddingParams(
 }
 
 // toFloat32Vector narrows one endpoint embedding to the float32 storage form.
-func toFloat32Vector(embedding []float64) []float32 {
-	vector := make([]float32, 0, len(embedding))
-	for _, value := range embedding {
+func toFloat32Vector(embedding openai.EmbeddingEmbeddingUnion) []float32 {
+	values := embedding.OfFloatArray
+
+	vector := make([]float32, 0, len(values))
+	for _, value := range values {
 		vector = append(vector, float32(value))
 	}
 
