@@ -13,6 +13,7 @@ require (
 	github.com/gertd/go-pluralize v0.2.1
 	github.com/git-pkgs/gitignore v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
+	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
 	github.com/mark3labs/mcp-go/v2 v2.0.0
 	github.com/milvus-io/milvus-proto/go-api/v3 v3.0.4
@@ -22,7 +23,7 @@ require (
 	github.com/rjeczalik/notify v0.9.3
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/mod v0.42.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.48.0
 	goodkind.io/gklog v0.4.5
 	goodkind.io/gksyntax v0.1.1-0.20261028154122-2b63552ac7fe
@@ -84,7 +85,6 @@ require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/renameio v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.32.0 // indirect
 	github.com/in-toto/attestation v1.2.0 // indirect
 	github.com/in-toto/in-toto-golang v0.11.0 // indirect
