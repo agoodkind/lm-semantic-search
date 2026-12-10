@@ -38,7 +38,7 @@ const (
 	tokenizersArchivePrefix = "https://github.com/daulet/tokenizers/releases/download/v" +
 		tokenizersVersion + "/libtokenizers."
 	toolLogPrefix        = "setup-cgo-tokenizers"
-	defaultFileMode      = 0o644
+	defaultFileMode      = 0o600
 	defaultDirectoryMode = 0o755
 	maximumLibraryBytes  = 512 << 20
 )

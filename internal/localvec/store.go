@@ -53,28 +53,6 @@ type collectionLease struct{}
 
 func (collectionLease) Release() {}
 
-// BackendName names this store for any surface reporting which backend is in
-// use, so the answer comes from the store that exists rather than the setting
-// that asked for one.
-func (store *Store) BackendName() model.VectorBackend {
-	return config.IndexBackendLocal
-}
-
-// EmbeddingProviderName is what this store's embedder calls itself. A store
-// constructed with no embedder reports none rather than naming one, because an
-// absent embedder is a fact a caller needs and a guessed name would hide it.
-func (store *Store) EmbeddingProviderName() model.EmbeddingProvider {
-	if store.providerSource != nil {
-		return store.providerSource.ProviderName()
-	}
-
-	if store.embedder == nil {
-		return model.EmbeddingProviderNone
-	}
-
-	return store.embedder.ProviderName()
-}
-
 // New constructs an embedded vector store.
 func New(ctx context.Context, cfg config.Config) (*Store, error) {
 	var provider embedding.Provider
@@ -150,6 +128,28 @@ func newStoreAtRoot(
 	}
 
 	return store, nil
+}
+
+// BackendName names this store for any surface reporting which backend is in
+// use, so the answer comes from the store that exists rather than the setting
+// that asked for one.
+func (store *Store) BackendName() model.VectorBackend {
+	return config.IndexBackendLocal
+}
+
+// EmbeddingProviderName is what this store's embedder calls itself. A store
+// constructed with no embedder reports none rather than naming one, because an
+// absent embedder is a fact a caller needs and a guessed name would hide it.
+func (store *Store) EmbeddingProviderName() model.EmbeddingProvider {
+	if store.providerSource != nil {
+		return store.providerSource.ProviderName()
+	}
+
+	if store.embedder == nil {
+		return model.EmbeddingProviderNone
+	}
+
+	return store.embedder.ProviderName()
 }
 
 // Available reports whether the embedded vector store can serve requests.

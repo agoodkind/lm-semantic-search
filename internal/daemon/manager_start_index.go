@@ -149,7 +149,17 @@ func (manager *Manager) startIndexTarget(
 ) (string, worktreeSourceIntent, error) {
 	emptyIntent := worktreeSourceIntent{sourcePath: "", startingCommit: ""}
 	if manager.config.IngestionDisabled {
-		return "", emptyIntent, adapterr.NewIngestionDisabled()
+		disabledErr := adapterr.NewIngestionDisabled()
+		slog.WarnContext(
+			ctx,
+			"start index rejected because ingestion is disabled",
+			"path",
+			requestedPath,
+			"err",
+			disabledErr,
+		)
+
+		return "", emptyIntent, fmt.Errorf("start index %s: %w", requestedPath, disabledErr)
 	}
 
 	canonicalPath, err := manager.startIndexCanonicalPath(ctx, requestedPath)

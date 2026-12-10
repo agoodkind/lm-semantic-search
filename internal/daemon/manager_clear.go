@@ -27,7 +27,7 @@ func (manager *Manager) clearIndex(
 	abandonedWorktreeOnly bool,
 ) (model.Codebase, error) {
 	if manager.config.IngestionDisabled {
-		return model.Codebase{}, adapterr.NewIngestionDisabled()
+		return model.Codebase{}, fmt.Errorf("clear index: %w", adapterr.NewIngestionDisabled())
 	}
 
 	manager.policyMutationMutex.Lock()

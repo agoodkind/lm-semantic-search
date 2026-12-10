@@ -26,7 +26,11 @@ type ReuseTotals struct {
 //
 // Example:
 //
+//	before := Read().EmbedReuseTotals.MainCheckout
 //	ChunksReusedBySource(12, 0, 12)
+//	after := Read().EmbedReuseTotals.MainCheckout
+//	fmt.Println(after - before)
+//	// Output: 12
 func ChunksReusedBySource(total int, catalog int32, mainCheckout int32) {
 	ChunksReused(total)
 	reusedFromCatalog.Add(int64(catalog))

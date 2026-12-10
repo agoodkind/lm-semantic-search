@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -24,7 +26,17 @@ func (manager *Manager) SyncIndexWithPolicy(
 		var job model.Job
 		var codebase model.Codebase
 
-		return job, codebase, false, adapterr.NewIngestionDisabled()
+		disabledErr := adapterr.NewIngestionDisabled()
+		slog.WarnContext(
+			ctx,
+			"sync index rejected because ingestion is disabled",
+			"path",
+			requestedPath,
+			"err",
+			disabledErr,
+		)
+
+		return job, codebase, false, fmt.Errorf("sync index %s: %w", requestedPath, disabledErr)
 	}
 
 	return manager.syncIndexWithPolicyAndRun(ctx, requestedPath, client, policyPatch)

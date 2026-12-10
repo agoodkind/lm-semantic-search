@@ -107,7 +107,10 @@ func (s *Scheduler) Acquire(ctx context.Context) (func(), error) {
 //
 // An empty string means the policy does not block a pending batch.
 //
+// Example:
+//
 //	reason := scheduler.WaitingReason()
+//	fmt.Println(reason) // "" when no batch is blocked
 func (s *Scheduler) WaitingReason() string {
 	snapshot := s.scheduler.Snapshot()
 	if snapshot.Queued[model.JobPriorityNormal] == 0 {
@@ -128,7 +131,10 @@ func (s *Scheduler) WaitingReason() string {
 // Callers own the context and release function for each batch that already
 // started. Close does not wait for those batches.
 //
-//	defer scheduler.Close()
+// Example:
+//
+//	scheduler.Close()
+//	// Effect: pending Acquire calls return context.Canceled and activity sampling stops.
 func (s *Scheduler) Close() {
 	s.cancel()
 	s.scheduler.Close()

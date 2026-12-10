@@ -478,9 +478,11 @@ func renderProgressLines(progress view.ProgressSurface) []string {
 //
 // Example:
 //
-//	chunks_processed=12
-//	chunks_embedded=0
-//	chunks_reused=12
+//	lines := BreakdownLines(breakdown)
+//	fmt.Println(strings.Join(lines, "\n"))
+//	// chunks_processed=12
+//	// chunks_embedded=0
+//	// chunks_reused=12
 func BreakdownLines(breakdown view.OutcomeBreakdown) []string {
 	lines := make([]string, 0, 8)
 	if len(breakdown.FileRows) > 0 {
