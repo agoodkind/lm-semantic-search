@@ -22,6 +22,8 @@ import (
 	"unsafe"
 )
 
+const cbmCacheDirEnv = "CBM_CACHE_DIR"
+
 var (
 	globalEngineMutex sync.Mutex
 	allocatorOnce     sync.Once
@@ -269,19 +271,19 @@ func setCacheDirLocked(cacheDir string) (func(), error) {
 		return func() {}, nil
 	}
 
-	previousValue, hadPreviousValue := os.LookupEnv("CBM_CACHE_DIR")
-	if err := os.Setenv("CBM_CACHE_DIR", cacheDir); err != nil {
+	previousValue, hadPreviousValue := os.LookupEnv(cbmCacheDirEnv)
+	if err := os.Setenv(cbmCacheDirEnv, cacheDir); err != nil {
 		return nil, fmt.Errorf("set CBM_CACHE_DIR: %w", err)
 	}
 
 	return func() {
 		if hadPreviousValue {
-			if err := os.Setenv("CBM_CACHE_DIR", previousValue); err != nil {
+			if err := os.Setenv(cbmCacheDirEnv, previousValue); err != nil {
 				slog.Error("restore CBM_CACHE_DIR failed", "err", err)
 			}
 			return
 		}
-		if err := os.Unsetenv("CBM_CACHE_DIR"); err != nil {
+		if err := os.Unsetenv(cbmCacheDirEnv); err != nil {
 			slog.Error("unset CBM_CACHE_DIR failed", "err", err)
 		}
 	}, nil

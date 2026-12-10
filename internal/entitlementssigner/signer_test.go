@@ -1,4 +1,4 @@
-package main
+package entitlementssigner_test
 
 import (
 	"os"
@@ -6,18 +6,20 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"goodkind.io/lm-semantic-search/internal/entitlementssigner"
 )
 
 func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 	testCases := []struct {
 		name      string
-		signer    signerTool
+		signer    entitlementssigner.SignerTool
 		arguments []string
 		want      []string
 	}{
 		{
 			name:   "codesign engine daemon",
-			signer: signerCodesign,
+			signer: entitlementssigner.SignerCodesign,
 			arguments: []string{
 				"--force",
 				"--sign",
@@ -39,13 +41,13 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 				"runtime",
 				"--timestamp=none",
 				"--entitlements",
-				entitlements,
+				entitlementssigner.Entitlements,
 				"dist/lm-semantic-search-daemon",
 			},
 		},
 		{
 			name:   "codesign daemon before trailing flags",
-			signer: signerCodesign,
+			signer: entitlementssigner.SignerCodesign,
 			arguments: []string{
 				"--force",
 				"-s",
@@ -60,7 +62,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 				"-s",
 				"identity",
 				"--entitlements",
-				entitlements,
+				entitlementssigner.Entitlements,
 				"dist/lm-semantic-search-daemon",
 				"--options",
 				"runtime",
@@ -69,7 +71,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "codesign replaces existing entitlement after target",
-			signer: signerCodesign,
+			signer: entitlementssigner.SignerCodesign,
 			arguments: []string{
 				"--sign",
 				"identity",
@@ -87,7 +89,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 				"--identifier",
 				"io.goodkind.daemon",
 				"--entitlements",
-				entitlements,
+				entitlementssigner.Entitlements,
 				"dist/lm-semantic-search-daemon",
 				"--options",
 				"runtime",
@@ -95,7 +97,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "codesign CLI engine shape",
-			signer: signerCodesign,
+			signer: entitlementssigner.SignerCodesign,
 			arguments: []string{
 				"--force",
 				"--sign",
@@ -115,7 +117,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "codesign MCP with target before trailing flag",
-			signer: signerCodesign,
+			signer: entitlementssigner.SignerCodesign,
 			arguments: []string{
 				"--force",
 				"-s",
@@ -133,7 +135,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "quill release engine daemon",
-			signer: signerQuill,
+			signer: entitlementssigner.SignerQuill,
 			arguments: []string{
 				"sign-and-notarize",
 				"dist/lm-semantic-search-daemon_darwin_arm64/lm-semantic-search-daemon",
@@ -144,12 +146,12 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 				"dist/lm-semantic-search-daemon_darwin_arm64/lm-semantic-search-daemon",
 				"-vv",
 				"--entitlements",
-				entitlements,
+				entitlementssigner.Entitlements,
 			},
 		},
 		{
 			name:   "quill daemon after flag with value",
-			signer: signerQuill,
+			signer: entitlementssigner.SignerQuill,
 			arguments: []string{
 				"sign-and-notarize",
 				"--notarize-timeout",
@@ -164,12 +166,12 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 				"dist/lm-semantic-search-daemon_darwin_arm64/lm-semantic-search-daemon",
 				"-vv",
 				"--entitlements",
-				entitlements,
+				entitlementssigner.Entitlements,
 			},
 		},
 		{
 			name:   "quill CLI release engine shape",
-			signer: signerQuill,
+			signer: entitlementssigner.SignerQuill,
 			arguments: []string{
 				"sign-and-notarize",
 				"dist/lm-semantic-search_darwin_arm64/lm-semantic-search",
@@ -183,7 +185,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "quill MCP release engine shape",
-			signer: signerQuill,
+			signer: entitlementssigner.SignerQuill,
 			arguments: []string{
 				"sign-and-notarize",
 				"dist/lm-semantic-search-mcp_darwin_arm64/lm-semantic-search-mcp",
@@ -197,7 +199,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "codesign daemon prefix is not daemon",
-			signer: signerCodesign,
+			signer: entitlementssigner.SignerCodesign,
 			arguments: []string{
 				"--force",
 				"--sign",
@@ -213,7 +215,7 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		},
 		{
 			name:   "quill daemon prefix is not daemon",
-			signer: signerQuill,
+			signer: entitlementssigner.SignerQuill,
 			arguments: []string{
 				"sign-and-notarize",
 				"dist/lm-semantic-search-daemon-x_darwin_arm64/lm-semantic-search-daemon-x",
@@ -231,13 +233,13 @@ func TestRewriteArgumentsScopesEntitlementsToDaemon(t *testing.T) {
 		t.Run(
 			testCase.name,
 			func(t *testing.T) {
-				got, err := rewriteArguments(testCase.signer, testCase.arguments)
+				got, err := entitlementssigner.RewriteArguments(testCase.signer, testCase.arguments)
 				if err != nil {
-					t.Fatalf("rewriteArguments returned error: %v", err)
+					t.Fatalf("RewriteArguments returned error: %v", err)
 				}
 
 				if !slices.Equal(got, testCase.want) {
-					t.Fatalf("rewriteArguments = %#v, want %#v", got, testCase.want)
+					t.Fatalf("RewriteArguments = %#v, want %#v", got, testCase.want)
 				}
 			},
 		)
@@ -250,15 +252,18 @@ func TestResolveRealSignerRejectsWrapperExecutable(t *testing.T) {
 		t.Fatalf("WriteFile wrapper returned error: %v", err)
 	}
 
-	t.Setenv(realCodesignEnv, wrapperExecutable)
+	t.Setenv(entitlementssigner.RealCodesignEnv, wrapperExecutable)
 
-	_, err := resolveRealSigner(signerCodesign, wrapperExecutable)
+	_, err := entitlementssigner.ResolveRealSigner(
+		entitlementssigner.SignerCodesign,
+		wrapperExecutable,
+	)
 	if err == nil {
-		t.Fatal("resolveRealSigner returned nil error, want recursion rejection")
+		t.Fatal("ResolveRealSigner returned nil error, want recursion rejection")
 	}
 
 	if !strings.Contains(err.Error(), "is the wrapper executable") {
-		t.Fatalf("resolveRealSigner error = %q, want wrapper executable rejection", err)
+		t.Fatalf("ResolveRealSigner error = %q, want wrapper executable rejection", err)
 	}
 }
 
@@ -275,7 +280,7 @@ func TestResolveRealSignerBareNameSkipsWrapperDirectory(t *testing.T) {
 		t.Fatalf("WriteFile real signer returned error: %v", err)
 	}
 
-	t.Setenv(realCodesignEnv, "codesign")
+	t.Setenv(entitlementssigner.RealCodesignEnv, "codesign")
 	t.Setenv(
 		"PATH",
 		strings.Join(
@@ -284,12 +289,15 @@ func TestResolveRealSignerBareNameSkipsWrapperDirectory(t *testing.T) {
 		),
 	)
 
-	resolved, err := resolveRealSigner(signerCodesign, wrapperExecutable)
+	resolved, err := entitlementssigner.ResolveRealSigner(
+		entitlementssigner.SignerCodesign,
+		wrapperExecutable,
+	)
 	if err != nil {
-		t.Fatalf("resolveRealSigner returned error: %v", err)
+		t.Fatalf("ResolveRealSigner returned error: %v", err)
 	}
 
 	if resolved != realSignerExecutable {
-		t.Fatalf("resolveRealSigner = %q, want %q", resolved, realSignerExecutable)
+		t.Fatalf("ResolveRealSigner = %q, want %q", resolved, realSignerExecutable)
 	}
 }

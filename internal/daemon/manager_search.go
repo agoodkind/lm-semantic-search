@@ -39,7 +39,11 @@ func (manager *Manager) SearchCode(
 	}
 
 	if !found {
-		return SearchOutcome{}, adapterr.NewNotIndexed(requestedPath, nil)
+		return SearchOutcome{}, fmt.Errorf(
+			"search codebase %s: %w",
+			requestedPath,
+			adapterr.NewNotIndexed(requestedPath, nil),
+		)
 	}
 
 	// A worktree the daemon just discovered on this read has no collection yet,
@@ -48,7 +52,11 @@ func (manager *Manager) SearchCode(
 	// deferred build (already scheduled by GetIndex) makes it searchable shortly.
 	if codebase.Status == model.CodebaseStatusDiscovered {
 		if manager.config.IngestionDisabled {
-			return SearchOutcome{}, adapterr.NewNotIndexed(requestedPath, nil)
+			return SearchOutcome{}, fmt.Errorf(
+				"search discovered codebase %s: %w",
+				requestedPath,
+				adapterr.NewNotIndexed(requestedPath, nil),
+			)
 		}
 
 		stateNote := heldForSourceSearchNote
@@ -190,7 +198,7 @@ func (manager *Manager) searchCollectionOutcome(
 			StateNote: stateNote,
 		}, nil
 	case errors.Is(semanticErr, semantic.ErrCollectionMissing):
-		return manager.searchMissingCollection(codebase, activeJob, semanticErr)
+		return manager.searchMissingCollection(ctx, codebase, activeJob, semanticErr)
 	case errors.Is(semanticErr, semantic.ErrUnavailable):
 		storeErr := adapterr.NewMilvusUnavailable(semanticErr)
 		manager.noteDependencyFailure(storeErr)
@@ -231,6 +239,7 @@ func (manager *Manager) searchCollectionOutcome(
 }
 
 func (manager *Manager) searchMissingCollection(
+	ctx context.Context,
 	codebase model.Codebase,
 	activeJob *model.Job,
 	semanticErr error,
@@ -250,7 +259,20 @@ func (manager *Manager) searchMissingCollection(
 		missing.Hint = "set ingestionEnabled to true in config.json and restart the daemon to allow a rebuild"
 	}
 
-	return SearchOutcome{}, missing
+	slog.WarnContext(
+		ctx,
+		"search collection missing",
+		"codebase_path",
+		codebase.CanonicalPath,
+		"err",
+		missing,
+	)
+
+	return SearchOutcome{}, fmt.Errorf(
+		"search missing collection for %s: %w",
+		codebase.CanonicalPath,
+		missing,
+	)
 }
 
 // searchPreconditions checks what a search needs before it resolves a path:

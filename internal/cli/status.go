@@ -158,6 +158,10 @@ func runHistoricalStatus(options cliOptions, since time.Duration) error {
 // For example:
 //
 //	text, err := MarshalHistoricalStatus(response.ModeHuman, report)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(text)
 func MarshalHistoricalStatus(mode response.Mode, report statushistory.Report) (string, error) {
 	if mode == response.ModeJSON {
 		var output strings.Builder

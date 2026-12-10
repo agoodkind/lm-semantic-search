@@ -25,6 +25,20 @@ type Options struct {
 	DenseIndex index.Index
 }
 
+// Store implements [collection.Store] on a Milvus client. It owns no
+// connection lifecycle. The caller creates and closes the client.
+type Store struct {
+	client  *milvusclient.Client
+	options Options
+}
+
+var _ collection.Store = (*Store)(nil)
+
+// New returns a Store over client.
+func New(client *milvusclient.Client, options Options) *Store {
+	return &Store{client: client, options: options}
+}
+
 func (store *Store) denseIndex() index.Index {
 	if store.options.DenseIndex != nil {
 		return store.options.DenseIndex
@@ -59,18 +73,4 @@ func denseAnnParam(params map[string]string) index.AnnParam {
 	}
 
 	return annParam
-}
-
-// Store implements [collection.Store] on a Milvus client. It owns no
-// connection lifecycle. The caller creates and closes the client.
-type Store struct {
-	client  *milvusclient.Client
-	options Options
-}
-
-var _ collection.Store = (*Store)(nil)
-
-// New returns a Store over client.
-func New(client *milvusclient.Client, options Options) *Store {
-	return &Store{client: client, options: options}
 }

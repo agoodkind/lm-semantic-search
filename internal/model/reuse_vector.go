@@ -25,7 +25,8 @@ type ReuseSources struct {
 //
 // Example:
 //
-//	counts = counts.WithChunk(ReuseOriginCatalog)
+//	counts := ReuseSources{}.WithChunk(ReuseOriginCatalog)
+//	fmt.Println(counts.Catalog) // 1
 func (counts ReuseSources) WithChunk(origin ReuseOrigin) ReuseSources {
 	switch origin {
 	case ReuseOriginCatalog:
@@ -44,7 +45,8 @@ func (counts ReuseSources) WithChunk(origin ReuseOrigin) ReuseSources {
 //
 // Example:
 //
-//	counts = counts.Add(batchCounts)
+//	total := ReuseSources{Catalog: 2}.Add(ReuseSources{Catalog: 1, MainCheckout: 3})
+//	fmt.Println(total.Catalog, total.MainCheckout) // 3 3
 func (counts ReuseSources) Add(other ReuseSources) ReuseSources {
 	return ReuseSources{
 		Catalog:      counts.Catalog + other.Catalog,

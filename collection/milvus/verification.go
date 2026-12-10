@@ -22,6 +22,10 @@ import (
 // For example:
 //
 //	report, err := store.VerifyCopy(ctx, source, target, declaration, progress)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(report.MissingCount, report.MismatchedCount) // 0 0 when identical
 func (store *SharedStore) VerifyCopy(
 	ctx context.Context,
 	source string,
@@ -244,6 +248,7 @@ type ReconcileResult struct {
 // For example:
 //
 //	repaired := result.Repaired()
+//	fmt.Println(repaired) // 0 when source and target match
 func (result ReconcileResult) Repaired() int64 {
 	return result.Missing + result.Mismatched + result.Extra + result.UnreferencedVectors
 }
@@ -262,6 +267,10 @@ func (result ReconcileResult) Repaired() int64 {
 // For example:
 //
 //	result, err := store.ReconcileCopy(ctx, source, target, declaration, progress)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(result.Repaired()) // total missing, mismatched, extra, and unreferenced rows repaired
 func (store *SharedStore) ReconcileCopy(
 	ctx context.Context,
 	source string,
