@@ -6,7 +6,7 @@
   "dependencyDashboard": {
     "enabled": false
   },
-  "automerge": true,
+  "automerge": false,
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "platformAutomerge": true,
@@ -51,6 +51,22 @@
       "matchDatasources": [
         "docker"
       ]
+    },
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "additionalBranchPrefix": "major-"
+    },
+    {
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "automerge": true
     }
   ],
   "platformCommit": "enabled",
