@@ -51,7 +51,7 @@ var (
 		ID:  "sha256:8ce3a2b6c83521fabbde58b4f06e5fb7f95e64bfc05bc10def264479327c407b",
 	}
 	milvusImage = recordedImage{
-		Tag: "milvusdb/milvus:v2.6.18",
+		Tag: "milvusdb/milvus:v3.0.7",
 		ID:  "sha256:fea7ed1d226c93292f476e4283584ce01f0ff01e45762206b9cd7486f9c68c5d",
 	}
 )
