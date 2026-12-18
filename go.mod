@@ -19,7 +19,7 @@ require (
 	github.com/milvus-io/milvus-proto/go-api/v3 v3.0.8
 	github.com/milvus-io/milvus/client/v3 v3.0.1
 	github.com/milvus-io/milvus/pkg/v3 v3.0.7
-	github.com/openai/openai-go/v4 v4.7.0
+	github.com/openai/openai-go/v4 v4.8.0
 	github.com/rjeczalik/notify v0.9.3
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/mod v0.44.0
