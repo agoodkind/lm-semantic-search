@@ -11,7 +11,7 @@ require (
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/daulet/tokenizers v1.27.0
 	github.com/gertd/go-pluralize v0.2.1
-	github.com/git-pkgs/gitignore v1.4.0
+	github.com/git-pkgs/gitignore v1.4.1
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
