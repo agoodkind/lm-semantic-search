@@ -146,9 +146,9 @@ type updateCheck struct {
 // The exit code is 0 on success, 130 after an interrupt, and 1 on any
 // other failure.
 //
-// For example:
+// Example exit code after an interrupt:
 //
-//	os.Exit(autoupdate.Run())
+//	130
 func Run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

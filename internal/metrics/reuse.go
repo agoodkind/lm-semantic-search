@@ -24,13 +24,10 @@ type ReuseTotals struct {
 // Other lookups contribute the difference between the total and the two
 // named lookups. A zero count leaves every counter at its current value.
 //
-// Example:
+// Example increase in the totals for 12 reused chunks, with 3 from the
+// catalog and 7 from the main checkout:
 //
-//	before := Read().EmbedReuseTotals.MainCheckout
-//	ChunksReusedBySource(12, 0, 12)
-//	after := Read().EmbedReuseTotals.MainCheckout
-//	fmt.Println(after - before)
-//	// Output: 12
+//	ReuseTotals{Catalog: 3, MainCheckout: 7, Other: 2}
 func ChunksReusedBySource(total int, catalog int32, mainCheckout int32) {
 	ChunksReused(total)
 	reusedFromCatalog.Add(int64(catalog))
