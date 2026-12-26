@@ -241,10 +241,9 @@ type ReconcileResult struct {
 // The number is the sum of Missing, Mismatched, Extra, and
 // UnreferencedVectors.
 //
-// For example:
+// Example result for 2 missing, 1 mismatched, and 1 extra row:
 //
-//	repaired := result.Repaired()
-//	fmt.Println(repaired) // 0 when source and target match
+//	4
 func (result ReconcileResult) Repaired() int64 {
 	return result.Missing + result.Mismatched + result.Extra + result.UnreferencedVectors
 }
@@ -260,13 +259,9 @@ func (result ReconcileResult) Repaired() int64 {
 // receives the number of rows that the current pass has processed.
 // Run [SharedStore.VerifyCopy] afterwards to confirm equality.
 //
-// For example:
+// Example result for 12 rows when one target row differed from its source:
 //
-//	result, err := store.ReconcileCopy(ctx, source, target, declaration, progress)
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(result.Repaired()) // total missing, mismatched, extra, and unreferenced rows repaired
+//	ReconcileResult{SourceRows: 12, TargetRows: 12, Mismatched: 1}
 func (store *SharedStore) ReconcileCopy(
 	ctx context.Context,
 	source string,

@@ -42,10 +42,9 @@ func (counts ReuseSources) WithChunk(origin ReuseOrigin) ReuseSources {
 //
 // It returns the combined counts without changing either input.
 //
-// Example:
+// Example sum of 2 catalog chunks with 1 catalog and 3 main checkout chunks:
 //
-//	total := ReuseSources{Catalog: 2}.Add(ReuseSources{Catalog: 1, MainCheckout: 3})
-//	fmt.Println(total.Catalog, total.MainCheckout) // 3 3
+//	ReuseSources{Catalog: 3, MainCheckout: 3}
 func (counts ReuseSources) Add(other ReuseSources) ReuseSources {
 	return ReuseSources{
 		Catalog:      counts.Catalog + other.Catalog,

@@ -29,8 +29,9 @@ type Scheduler struct {
 // The scheduler uses normal priority and the LMS default idle threshold.
 // Canceling ctx cancels pending acquisitions and stops sampling.
 //
-//	scheduler := scheduling.NewQuiet(ctx)
-//	defer scheduler.Close()
+// Example waiting reason from the new scheduler while the user is active:
+//
+//	"user active"
 func NewQuiet(ctx context.Context) *Scheduler {
 	return newQuiet(ctx, platformactivity.New(ctx))
 }
@@ -55,11 +56,9 @@ func newQuiet(ctx context.Context, activity platformactivity.Source) *Scheduler 
 //
 // Call the returned function after the batch finishes to release the slot.
 //
-//	release, err := scheduler.Acquire(ctx)
-//	if err != nil {
-//	    return err
-//	}
-//	defer release()
+// Example error text after Close:
+//
+//	"context canceled"
 func (s *Scheduler) Acquire(ctx context.Context) (func(), error) {
 	select {
 	case <-s.done:
@@ -130,10 +129,9 @@ func (s *Scheduler) WaitingReason() string {
 // Callers own the context and release function for each batch that already
 // started. Close does not wait for those batches.
 //
-// Example:
+// Example error text that the first Acquire returns if it is still pending:
 //
-//	scheduler.Close()
-//	// Effect: pending Acquire calls return context.Canceled and activity sampling stops.
+//	"admit quiet embedding batch: wait for scheduler job 1: context canceled"
 func (s *Scheduler) Close() {
 	s.cancel()
 	s.scheduler.Close()
