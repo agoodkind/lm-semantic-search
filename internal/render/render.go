@@ -476,13 +476,9 @@ func renderProgressLines(progress view.ProgressSurface) []string {
 // It omits groups when there is no measured scope. The same fields describe
 // active and finished jobs because they count processed items.
 //
-// Example:
+// Example lines for 12 reused chunks without file counts:
 //
-//	lines := BreakdownLines(breakdown)
-//	fmt.Println(strings.Join(lines, "\n"))
-//	// chunks_processed=12
-//	// chunks_embedded=0
-//	// chunks_reused=12
+//	[]string{"chunks_processed=12", "chunks_embedded=0", "chunks_reused=12"}
 func BreakdownLines(breakdown view.OutcomeBreakdown) []string {
 	lines := make([]string, 0, 8)
 	if len(breakdown.FileRows) > 0 {

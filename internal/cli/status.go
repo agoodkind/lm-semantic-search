@@ -155,13 +155,9 @@ func runHistoricalStatus(options cliOptions, since time.Duration) error {
 // Single-line mode returns the first nonblank line of the human report.
 // Every other mode returns the full human report.
 //
-// For example:
+// Example text in single-line mode:
 //
-//	text, err := MarshalHistoricalStatus(response.ModeHuman, report)
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(text)
+//	"Historical status"
 func MarshalHistoricalStatus(mode response.Mode, report statushistory.Report) (string, error) {
 	if mode == response.ModeJSON {
 		var output strings.Builder
