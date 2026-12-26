@@ -23,10 +23,9 @@ type ReuseSources struct {
 // It returns the updated value without changing the receiver. Other sources
 // contribute only to the separate total reuse count.
 //
-// Example:
+// Example result after adding one catalog chunk to empty counts:
 //
-//	counts := ReuseSources{}.WithChunk(ReuseOriginCatalog)
-//	fmt.Println(counts.Catalog) // 1
+//	ReuseSources{Catalog: 1, MainCheckout: 0}
 func (counts ReuseSources) WithChunk(origin ReuseOrigin) ReuseSources {
 	switch origin {
 	case ReuseOriginCatalog:

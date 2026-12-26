@@ -19,13 +19,9 @@ import (
 // progress receives the rows each verification phase has processed after each
 // page.
 //
-// For example:
+// Example report for an identical copy of two rows that share one vector:
 //
-//	report, err := store.VerifyCopy(ctx, source, target, declaration, progress)
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(report.MissingCount, report.MismatchedCount) // 0 0 when identical
+//	CopyReport{SourceRows: 2, TargetRows: 2, TargetVectors: 1}
 func (store *SharedStore) VerifyCopy(
 	ctx context.Context,
 	source string,

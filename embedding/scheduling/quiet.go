@@ -107,10 +107,9 @@ func (s *Scheduler) Acquire(ctx context.Context) (func(), error) {
 //
 // An empty string means the policy does not block a pending batch.
 //
-// Example:
+// Example reason while the user is active:
 //
-//	reason := scheduler.WaitingReason()
-//	fmt.Println(reason) // "" when no batch is blocked
+//	"user active"
 func (s *Scheduler) WaitingReason() string {
 	snapshot := s.scheduler.Snapshot()
 	if snapshot.Queued[model.JobPriorityNormal] == 0 {

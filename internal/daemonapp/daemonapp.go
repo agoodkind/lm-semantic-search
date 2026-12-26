@@ -43,9 +43,9 @@ const (
 // an isolated daemon, and any other arguments start the daemon. Run returns
 // exit status 1 when the selected mode fails and 0 otherwise.
 //
-// For example:
+// Example exit status when the daemon fails to start:
 //
-//	os.Exit(daemonapp.Run())
+//	1
 func Run() int {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		if err := runVersion(os.Stdout); err != nil {
