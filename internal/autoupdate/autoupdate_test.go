@@ -129,18 +129,78 @@ func TestSelectReleasesUsesPublishedOrder(t *testing.T) {
 
 func TestStateReportsApplied(t *testing.T) {
 	t.Parallel()
+	const target = "202612280120-185-b5c62ef"
 	statePath := filepath.Join(t.TempDir(), "update-state.json")
-	if err := selfupdate.SaveState(statePath, selfupdate.State{LastResult: "applied"}); err != nil {
-		t.Fatalf("SaveState() error = %v", err)
+
+	for _, test := range []struct {
+		result string
+		tag    string
+		want   bool
+	}{
+		{"applied", target, true},
+		{"applied", "202612260516-184-1e52a84", false},
+		{"applied", "", false},
+		{"current", target, false},
+	} {
+		state := selfupdate.State{LastResult: test.result, AppliedTag: test.tag}
+		if err := selfupdate.SaveState(statePath, state); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := stateReportsApplied(statePath, target)
+		if err != nil || got != test.want {
+			t.Fatalf(
+				"result %q, tag %q: got %t, %v, want %t",
+				test.result,
+				test.tag,
+				got,
+				err,
+				test.want,
+			)
+		}
+	}
+}
+
+func TestAutomaticUpdateAcrossReleasesWithoutScheduler(t *testing.T) {
+	t.Parallel()
+
+	releases := []githubRelease{
+		{TagName: "202612300000-187-abcdef2"},
+		{TagName: "202612290000-186-abcdef1"},
+		{TagName: "202612280120-185-b5c62ef"},
+		{TagName: "202612260516-184-1e52a84"},
+		{TagName: "202612260505-183-7f06c79"},
+		{TagName: "202612110625-182-2d8f10f"},
 	}
 
-	applied, err := stateReportsApplied(statePath)
-	if err != nil {
-		t.Fatalf("stateReportsApplied() error = %v", err)
+	for _, env := range []environment{
+		{refType: "branch", commit: "abcdef123456"},
+		{refType: "tag", refName: releases[1].TagName},
+		{manual: true},
+	} {
+		available := releases
+		if env.manual {
+			available = releases[1:]
+		}
+
+		selection, err := selectReleases(available, env)
+		if err != nil || selection.target != releases[1] || selection.previous != releases[5] {
+			t.Fatalf("expected automatic update from 182 to 186, got %+v, %v", selection, err)
+		}
 	}
 
-	if !applied {
-		t.Fatal("stateReportsApplied() = false, want true")
+	selection, err := selectReleases(releases, environment{manual: true})
+	if err != nil || selection.previous != releases[1] || selection.target != releases[0] {
+		t.Fatalf("expected the immediate predecessor after recovery, got %+v, %v", selection, err)
+	}
+
+	for _, invalid := range [][]githubRelease{
+		releases[1:5],
+		{releases[1], releases[2], releases[5]},
+	} {
+		if _, err := selectReleases(invalid, environment{manual: true}); err == nil {
+			t.Fatal("accepted an incomplete release sequence")
+		}
 	}
 }
 

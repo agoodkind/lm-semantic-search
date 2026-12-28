@@ -24,14 +24,10 @@ RELEASE_BINS := $(INSTALL_BINS)
 # Darwin-only -arch flag. This default drives local make release.
 # CI and release use the same platform list.
 RELEASE_PLATFORMS ?= darwin/arm64 linux/amd64 linux/arm64
-# The daemon starts its automatic update scheduler only in a build compiled
-# with the lmsrelease tag. make install at a release tag stamps the same version
-# string as the release, and such a build must never replace itself. The
-# release workflow's compile job runs make release with RELEASE_STAGE=compile,
-# and go-mk passes the inherited GOFLAGS to go build.
-ifeq ($(RELEASE_STAGE),compile)
-export GOFLAGS := $(strip $(GOFLAGS) -tags=lmsrelease)
-endif
+# Only release builds may start the automatic update scheduler.
+# The shared workflow invokes release-compile directly.
+release-compile release: export GOFLAGS := $(strip $(GOFLAGS) -tags=lmsrelease)
+
 # go-makefile resolves codesign and quill through PATH. These generated command
 # adapters add the daemon entitlement without applying it to either client.
 # The release package job runs quill on Linux, so this path must not depend on
@@ -117,6 +113,17 @@ go-mk-cgo-dep-tokenizers:
 include bootstrap.mk
 
 build install release: | daemon-entitlements-signer
+
+# Check the compiled daemon before signing and the archives before publication.
+.PHONY: verify-release-binaries verify-release-archives
+release-package: verify-release-binaries
+release-publish: verify-release-archives
+
+verify-release-binaries:
+	CGO_ENABLED=0 go run ./cmd/verify-release binaries "$(DIST_DIR)" $(RELEASE_PLATFORMS)
+
+verify-release-archives:
+	CGO_ENABLED=0 go run ./cmd/verify-release archives "$(DIST_DIR)" $(RELEASE_PLATFORMS)
 
 .DEFAULT_GOAL := check
 

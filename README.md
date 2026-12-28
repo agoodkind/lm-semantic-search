@@ -112,7 +112,7 @@ The script installs the `lm-semantic-search` CLI and then runs `lm-semantic-sear
 
 When a file named `lms` that is not a symlink already exists in the install directory, `lm-semantic-search install` stops before it downloads the daemon or the MCP adapter, and it leaves that file unchanged. `install.sh` has already installed the CLI at that point. Remove the `lms` file or choose another `--bin-dir`.
 
-To upgrade to the latest release, run the `install.sh` command again. `lm-semantic-search install` without `--version` reinstalls the release that the CLI itself came from.
+To upgrade to the latest release, run the `install.sh` command again. Releases 183 through 185 require this manual upgrade because their daemons cannot start automatic updates. `lm-semantic-search install` without `--version` reinstalls the release that the CLI itself came from.
 
 To build from source, install LLVM and make sure `llvm-objcopy` is on `PATH`. On macOS with Homebrew, `brew install llvm` installs it in the LLVM formula's `bin` directory. Then build and install the daemon, CLI, and MCP adapter:
 
