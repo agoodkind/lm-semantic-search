@@ -173,8 +173,8 @@ func SweepRan(changed bool) {
 
 // SyncSkippedInflight counts one sync request skipped because a matching
 // job was already in flight.
-func SyncSkippedInflight() {
-	syncSkippedInflightTotal.Add(1)
+func SyncSkippedInflight() int64 {
+	return syncSkippedInflightTotal.Add(1)
 }
 
 // JobStarted raises the jobs_active gauge as a job begins.

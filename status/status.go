@@ -102,6 +102,8 @@ type Snapshot struct {
 	Counters []Field
 	// Activity lists units of work, each as its own set of named values.
 	Activity [][]Field
+	// History reads original event records as the operator scrolls.
+	History PageSource
 }
 
 // Source returns a fresh Snapshot. Run reads it once for a dump and on every
@@ -140,7 +142,7 @@ func Run(source Source, options Options) error {
 		return fmt.Errorf("write status dump: %w", err)
 	}
 
-	return nil
+	return streamEvents(os.Stdout, snapshot.History, false)
 }
 
 // runScreen drives the live screen until the operator quits. It polls rather

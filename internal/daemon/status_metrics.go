@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"math"
-	"runtime"
 	"sort"
 	"time"
 
@@ -130,12 +129,12 @@ func timeMetric(group string, name string, value time.Time) *pb.Metric {
 
 // protoTimeMetric renders an already-converted wire timestamp the same way, so
 // a row built from a converted job and one built from a raw record agree.
-func protoTimeMetric(group string, name string, value *timestamppb.Timestamp) *pb.Metric {
+func protoTimeMetric(name string, value *timestamppb.Timestamp) *pb.Metric {
 	if value == nil {
-		return absentMetric(group, name)
+		return absentMetric(statusGroupActivity, name)
 	}
 
-	return timeMetric(group, name, value.AsTime())
+	return timeMetric(statusGroupActivity, name, value.AsTime())
 }
 
 // safeInt64FromUint64 clamps a runtime byte gauge into the signed range the
@@ -158,7 +157,7 @@ func buildStatusMetrics(
 	snapshot metrics.Snapshot,
 	now time.Time,
 ) []*pb.Metric {
-	list := make([]*pb.Metric, 0, 64)
+	var list []*pb.Metric
 
 	if daemon != nil {
 		list = append(
@@ -220,8 +219,24 @@ func buildStatusMetrics(
 		)
 	}
 
-	list = append(
-		list,
+	list = append(list, processMetrics(snapshot)...)
+	list = append(list, milvusMetrics(snapshot)...)
+
+	list = append(list, runtimeMetrics()...)
+
+	if daemon != nil {
+		list = append(list, schedulerPriorityMetrics(daemon.Scheduler)...)
+		list = append(list, codebaseMetrics(daemon.Codebases)...)
+		list = append(list, indexingMetrics(daemon.Codebases)...)
+		list = append(list, activitySourceMetrics(daemon.Scheduler.Activity)...)
+		list = append(list, activityCountMetrics(daemon)...)
+	}
+
+	return append(list, processReuseMetrics(snapshot.EmbedReuseTotals)...)
+}
+
+func processMetrics(snapshot metrics.Snapshot) []*pb.Metric {
+	return []*pb.Metric{
 		intMetric(statusGroupJobs, "jobs_active", snapshot.JobsActive, unitJobs),
 		intMetric(statusGroupJobs, "jobs_completed_total", snapshot.JobsCompletedTotal, unitJobs),
 		intMetric(statusGroupJobs, "jobs_failed_total", snapshot.JobsFailedTotal, unitJobs),
@@ -275,6 +290,11 @@ func buildStatusMetrics(
 		),
 		intMetric(statusGroupConverge, "sweep_runs_total", snapshot.SweepRunsTotal, unitRuns),
 		intMetric(statusGroupConverge, "sweep_changed_total", snapshot.SweepChangedTotal, unitRuns),
+	}
+}
+
+func milvusMetrics(snapshot metrics.Snapshot) []*pb.Metric {
+	return []*pb.Metric{
 		intMetric(
 			statusGroupMilvus,
 			"milvus_collection_loads_total",
@@ -365,18 +385,7 @@ func buildStatusMetrics(
 			snapshot.MilvusMmapMigrationFailuresTotal,
 			unitMigrations,
 		),
-	)
-
-	list = append(list, runtimeMetrics()...)
-
-	if daemon != nil {
-		list = append(list, schedulerPriorityMetrics(daemon.Scheduler)...)
-		list = append(list, codebaseMetrics(daemon.Codebases)...)
-		list = append(list, activitySourceMetrics(daemon.Scheduler.Activity)...)
-		list = append(list, activityCountMetrics(daemon)...)
 	}
-
-	return append(list, processReuseMetrics(snapshot.EmbedReuseTotals)...)
 }
 
 var schedulerPriorities = []model.JobPriority{
@@ -386,7 +395,9 @@ var schedulerPriorities = []model.JobPriority{
 }
 
 func schedulerPriorityMetrics(snapshot jobscheduler.Snapshot) []*pb.Metric {
-	list := make([]*pb.Metric, 0, len(schedulerPriorities)*3)
+	const statesPerPriority = 3
+
+	list := make([]*pb.Metric, 0, len(schedulerPriorities)*statesPerPriority+1)
 	for _, priority := range schedulerPriorities {
 		suffix := ".priority=" + string(priority)
 		list = append(
@@ -412,7 +423,15 @@ func schedulerPriorityMetrics(snapshot jobscheduler.Snapshot) []*pb.Metric {
 		)
 	}
 
-	return list
+	return append(
+		list,
+		intMetric(
+			statusGroupScheduler,
+			"scheduler.yields",
+			safeInt64FromUint64(snapshot.Yields),
+			"yields",
+		),
+	)
 }
 
 func schedulerRunningCount(counts map[model.JobPriority]int) int {
@@ -426,10 +445,27 @@ func schedulerRunningCount(counts map[model.JobPriority]int) int {
 }
 
 func activitySourceMetrics(snapshot platformactivity.Snapshot) []*pb.Metric {
+	idle := absentMetric(statusGroupActivity, "activity.input_idle_ns")
+	if snapshot.InputAvailable {
+		idle = intMetric(
+			statusGroupActivity,
+			"activity.input_idle_ns",
+			snapshot.InputIdleFor.Nanoseconds(),
+			"ns",
+		)
+	}
+
 	return []*pb.Metric{
 		boolMetric(statusGroupActivity, "activity.input_available", snapshot.InputAvailable),
+		idle,
 		boolMetric(statusGroupActivity, "activity.thermal_available", snapshot.ThermalAvailable),
 		boolMetric(statusGroupActivity, "activity.thermal_unsafe", snapshot.ThermalUnsafe),
+		stringMetric(statusGroupActivity, "activity.input_reason", string(snapshot.InputReason)),
+		stringMetric(
+			statusGroupActivity,
+			"activity.thermal_reason",
+			string(snapshot.ThermalReason),
+		),
 	}
 }
 
@@ -454,7 +490,10 @@ func activityCountMetrics(daemon *StatusSnapshot) []*pb.Metric {
 		}
 	}
 
+	pendingPaths := int64(0)
+
 	for _, entry := range daemon.Watcher {
+		pendingPaths += int64(entry.PendingPaths)
 		if entry.State == WatcherStateQueued {
 			queued++
 		} else {
@@ -468,36 +507,19 @@ func activityCountMetrics(daemon *StatusSnapshot) []*pb.Metric {
 	return []*pb.Metric{
 		intMetric(statusGroupActivity, "activity.running", int64(running), unitUnits),
 		intMetric(statusGroupActivity, "activity.queued", int64(queued), unitUnits),
-	}
-}
-
-// runtimeMetrics samples the Go runtime gauges the periodic
-// daemon.perf_counters line already carries, from one ReadMemStats so the heap
-// numbers are internally consistent.
-func runtimeMetrics() []*pb.Metric {
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-
-	return []*pb.Metric{
+		intMetric(statusGroupActivity, "activity.pending_paths", pendingPaths, unitPaths),
 		intMetric(
-			statusGroupRuntime,
-			"num_goroutine",
-			int64(runtime.NumGoroutine()),
-			unitGoroutines,
+			statusGroupActivity,
+			"activity.pending_requests",
+			int64(len(daemon.Pending)),
+			unitRequests,
 		),
 		intMetric(
-			statusGroupRuntime,
-			"heap_alloc_bytes",
-			safeInt64FromUint64(mem.HeapAlloc),
-			unitBytes,
+			statusGroupActivity,
+			"activity.watcher_count",
+			int64(len(daemon.Watcher)),
+			unitCodebases,
 		),
-		intMetric(
-			statusGroupRuntime,
-			"heap_inuse_bytes",
-			safeInt64FromUint64(mem.HeapInuse),
-			unitBytes,
-		),
-		intMetric(statusGroupRuntime, "num_gc", int64(mem.NumGC), unitCycles),
 	}
 }
 
@@ -610,9 +632,85 @@ func buildStatusActivity(daemon *StatusSnapshot) []*pb.ActivityRow {
 	return rows
 }
 
-// jobActivityRow projects one live job. It converts through pbconv first so the
-// derived wire fields, trigger among them, come from the one converter every
-// other surface uses rather than from a second derivation here.
+func jobIdentityMetrics(wire *pb.Job) []*pb.Metric {
+	return []*pb.Metric{
+		stringMetric(statusGroupActivity, "state", wire.GetState()),
+		stringMetric(statusGroupActivity, "operation", wire.GetOperation()),
+		stringMetric(statusGroupActivity, "canonical_path", wire.GetCanonicalPath()),
+		stringMetric(statusGroupActivity, "job_id", wire.GetId()),
+		stringMetric(statusGroupActivity, "source", activitySourceJob),
+		stringMetric(statusGroupActivity, "codebase_id", wire.GetCodebaseId()),
+		stringMetric(statusGroupActivity, "client", wire.GetClient().GetName()),
+		intMetric(statusGroupActivity, "client_pid", int64(wire.GetClient().GetPid()), ""),
+		intMetric(
+			statusGroupActivity,
+			"queue_sequence",
+			safeInt64FromUint64(wire.GetQueueSequence()),
+			"",
+		),
+		protoTimeMetric("updated_at", wire.GetUpdatedAt()),
+	}
+}
+
+func jobWorkMetrics(progress model.Progress, wire *pb.Progress) []*pb.Metric {
+	unit := unitFiles
+	if progress.Unit == "document" {
+		unit = "documents"
+	}
+
+	if progress.Unit == "path" {
+		unit = unitPaths
+	}
+
+	scope := unit
+	if progress.ScopeUnit == "conversation" {
+		scope = "conversations"
+	}
+
+	return []*pb.Metric{
+		intMetric(statusGroupActivity, "files_processed", int64(progress.FilesProcessed), unit),
+		intMetric(statusGroupActivity, "files_total", int64(progress.FilesTotal), unit),
+		intMetric(statusGroupActivity, "files_in_codebase", int64(progress.FilesInCodebase), scope),
+		intMetric(statusGroupActivity, "files_added", int64(progress.FilesAdded), scope),
+		intMetric(statusGroupActivity, "files_modified", int64(progress.FilesModified), scope),
+		intMetric(statusGroupActivity, "files_removed", int64(progress.FilesRemoved), scope),
+		intMetric(statusGroupActivity, "files_embedded", int64(progress.FilesEmbedded), unit),
+		intMetric(
+			statusGroupActivity,
+			"files_skipped_oversize",
+			int64(progress.FilesSkippedOversize),
+			unit,
+		),
+		intMetric(
+			statusGroupActivity,
+			"files_skipped_unreadable",
+			int64(progress.FilesSkippedUnreadable),
+			unit,
+		),
+		intMetric(statusGroupActivity, "files_pending", int64(progress.FilesPending), unit),
+		intMetric(
+			statusGroupActivity,
+			"chunks_processed",
+			int64(wire.GetChunksProcessed()),
+			unitChunks,
+		),
+		intMetric(
+			statusGroupActivity,
+			"chunks_embedded",
+			int64(wire.GetChunksEmbedded()),
+			unitChunks,
+		),
+		intMetric(statusGroupActivity, "chunks_reused", int64(wire.GetChunksReused()), unitChunks),
+		intMetric(
+			statusGroupActivity,
+			"chunks_dropped",
+			int64(wire.GetChunksDropped()),
+			unitChunks,
+		),
+	}
+}
+
+// jobActivityRow reports progress and scheduling for a live job.
 func jobActivityRow(job model.Job) *pb.ActivityRow {
 	wire := pbconv.ToJob(job)
 	progress := wire.GetProgress()
@@ -622,13 +720,18 @@ func jobActivityRow(job model.Job) *pb.ActivityRow {
 		wire.GetSchedulingReason(),
 	)
 	row := &pb.ActivityRow{
-		Metrics: []*pb.Metric{
-			stringMetric(statusGroupActivity, "job_id", wire.GetId()),
-			stringMetric(statusGroupActivity, "source", activitySourceJob),
-			stringMetric(statusGroupActivity, "codebase_id", wire.GetCodebaseId()),
-			stringMetric(statusGroupActivity, "canonical_path", wire.GetCanonicalPath()),
-			stringMetric(statusGroupActivity, "operation", wire.GetOperation()),
-			stringMetric(statusGroupActivity, "state", wire.GetState()),
+		Metrics: append(
+			jobIdentityMetrics(wire),
+			stringMetric(statusGroupActivity, "scheduling_reason", string(job.SchedulingReason)),
+			stringMetric(statusGroupActivity, "run_mode", job.Progress.RunMode),
+			intMetric(
+				statusGroupActivity,
+				"max_job_chunks",
+				int64(job.Budget.MaxJobChunks),
+				unitChunks,
+			),
+			intMetric(statusGroupActivity, "max_job_bytes", job.Budget.MaxJobBytes, unitBytes),
+			stringMetric(statusGroupActivity, "bootstrap_reason", job.Progress.BootstrapReason),
 			stringMetric(statusGroupActivity, "priority", scheduling.Priority),
 			boolMetric(statusGroupActivity, "quiet", scheduling.Quiet),
 			intMetric(
@@ -654,38 +757,8 @@ func jobActivityRow(job model.Job) *pb.ActivityRow {
 			),
 			intMetric(
 				statusGroupActivity,
-				"files_processed",
-				int64(progress.GetFilesProcessed()),
-				unitFiles,
-			),
-			intMetric(
-				statusGroupActivity,
-				"files_total",
-				int64(progress.GetFilesTotal()),
-				unitFiles,
-			),
-			intMetric(
-				statusGroupActivity,
 				"chunks_generated",
 				int64(progress.GetChunksGenerated()),
-				unitChunks,
-			),
-			intMetric(
-				statusGroupActivity,
-				"chunks_embedded",
-				int64(progress.GetChunksEmbedded()),
-				unitChunks,
-			),
-			intMetric(
-				statusGroupActivity,
-				"chunks_reused",
-				int64(progress.GetChunksReused()),
-				unitChunks,
-			),
-			intMetric(
-				statusGroupActivity,
-				"chunks_dropped",
-				int64(progress.GetChunksDropped()),
 				unitChunks,
 			),
 			intMetric(
@@ -712,10 +785,10 @@ func jobActivityRow(job model.Job) *pb.ActivityRow {
 				int64(progress.GetEmbeddingBatchesTotal()),
 				unitBatches,
 			),
-			protoTimeMetric(statusGroupActivity, "started_at", wire.GetStartedAt()),
-			protoTimeMetric(statusGroupActivity, "last_event_at", progress.GetLastEventAt()),
-			protoTimeMetric(statusGroupActivity, "heartbeat_at", progress.GetHeartbeatAt()),
-		},
+			protoTimeMetric("started_at", wire.GetStartedAt()),
+			protoTimeMetric("last_event_at", progress.GetLastEventAt()),
+			protoTimeMetric("heartbeat_at", progress.GetHeartbeatAt()),
+		),
 	}
 	rowsMetric := absentMetric(statusGroupActivity, "collection_rows_written_total")
 	batchesMetric := absentMetric(statusGroupActivity, "embedding_batches_completed_total")
@@ -734,6 +807,7 @@ func jobActivityRow(job model.Job) *pb.ActivityRow {
 		)
 	}
 
+	row.Metrics = append(row.Metrics, jobWorkMetrics(job.Progress, progress)...)
 	row.Metrics = append(row.Metrics, rowsMetric, batchesMetric)
 
 	return withJobReuseMetrics(row, progress)
@@ -746,12 +820,12 @@ func jobActivityRow(job model.Job) *pb.ActivityRow {
 func pendingActivityRow(entry PendingWork) *pb.ActivityRow {
 	return &pb.ActivityRow{
 		Metrics: []*pb.Metric{
+			stringMetric(statusGroupActivity, "state", WatcherStateQueued),
+			stringMetric(statusGroupActivity, "operation", entry.Operation),
+			stringMetric(statusGroupActivity, "canonical_path", entry.CanonicalPath),
 			absentMetric(statusGroupActivity, "job_id"),
 			stringMetric(statusGroupActivity, "source", activitySourcePending),
 			stringMetric(statusGroupActivity, "codebase_id", entry.CodebaseID),
-			stringMetric(statusGroupActivity, "canonical_path", entry.CanonicalPath),
-			stringMetric(statusGroupActivity, "operation", entry.Operation),
-			stringMetric(statusGroupActivity, "state", WatcherStateQueued),
 		},
 	}
 }
@@ -762,12 +836,12 @@ func pendingActivityRow(entry PendingWork) *pb.ActivityRow {
 func watcherActivityRow(entry WatcherActivity, canonicalPath string) *pb.ActivityRow {
 	return &pb.ActivityRow{
 		Metrics: []*pb.Metric{
+			stringMetric(statusGroupActivity, "state", entry.State),
+			stringMetric(statusGroupActivity, "operation", "converge"),
+			stringMetric(statusGroupActivity, "canonical_path", canonicalPath),
 			absentMetric(statusGroupActivity, "job_id"),
 			stringMetric(statusGroupActivity, "source", activitySourceWatcher),
 			stringMetric(statusGroupActivity, "codebase_id", entry.CodebaseID),
-			stringMetric(statusGroupActivity, "canonical_path", canonicalPath),
-			stringMetric(statusGroupActivity, "operation", "converge"),
-			stringMetric(statusGroupActivity, "state", entry.State),
 			intMetric(statusGroupActivity, "pending_paths", int64(entry.PendingPaths), unitPaths),
 			timeMetric(statusGroupActivity, "started_at", entry.StartedAt),
 		},

@@ -6,18 +6,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// statusValueGap and statusUnitGap separate the four columns. They are constants
-// to keep the layout identical between two renders of the same terminal width.
 const (
-	statusValueGap = 2
-	statusUnitGap  = 2
-	statusUnitWide = 10
 	// defaultTermWidth is the width used before the terminal reports its size.
 	defaultTermWidth = 120
 )
@@ -47,6 +42,8 @@ type statusModel struct {
 	width      int
 	height     int
 	offset     int
+	horizontal int
+	history    eventPages
 	quitting   bool
 }
 
@@ -77,7 +74,16 @@ func newStatusModel(
 		width:      0,
 		height:     0,
 		offset:     0,
-		quitting:   false,
+		horizontal: 0,
+		history: eventPages{
+			source:  nil,
+			cursors: nil,
+			rows:    nil,
+			next:    "",
+			loading: false,
+			err:     nil,
+		},
+		quitting: false,
 	}
 }
 
@@ -90,12 +96,22 @@ func (m statusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = typed.Width
 		m.height = typed.Height
+		clampScreen(&m)
+
+		cmd := maybeLoad(&m)
+
+		return m, cmd
+	case eventsMsg:
+		acceptEvents(&m, typed)
 
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(typed)
 	case statusRefreshedMsg:
-		return m.applyRefresh(typed), nil
+		m = m.applyRefresh(typed)
+		cmd := maybeLoad(&m)
+
+		return m, cmd
 	case statusTickMsg:
 		cmds := []tea.Cmd{statusTick(m.interval)}
 		if !m.paused && !m.refreshing {
@@ -109,10 +125,18 @@ func (m statusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m statusModel) View() tea.View {
+	view := tea.NewView(m.renderContent())
+	view.AltScreen = true
+
+	return view
+}
+
 func (m statusModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case keyMatches(msg, "ctrl+c", "q", "esc"):
 		m.quitting = true
+
 		return m, tea.Quit
 	case keyMatches(msg, "p"):
 		m.paused = !m.paused
@@ -132,19 +156,54 @@ func (m statusModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.refreshing = true
 
 		return m, statusRefreshCmd(m.source)
+	default:
+		return m.navigate(msg)
+	}
+}
+
+func (m statusModel) navigate(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	frame := m.layout()
+	switch {
+	case keyMatches(msg, "left"):
+		m.horizontal = max(0, m.horizontal-1)
+	case keyMatches(msg, "right"):
+		m.horizontal = min(frame.limit, m.horizontal+1)
+	case keyMatches(msg, "home"):
+		m.horizontal = 0
+	case keyMatches(msg, "end"):
+		if m.history.loading {
+			return m, nil
+		}
+
+		m.offset = min(frame.activityStart, frame.maxOffset())
+		if m.snapshot.History != nil {
+			m.history.source = m.snapshot.History
+			m.history.cursors = nil
+			cmd := requestEvents(&m, "", jumpToActivity)
+
+			return m, cmd
+		}
+	case keyMatches(msg, "pgdown"):
+		m.offset += frame.visible
+	case keyMatches(msg, "pgup"):
+		m.offset -= frame.visible
 	case keyMatches(msg, "down", "j"):
-		// Clamped on the way down, not only when rendering. View clamps a local
-		// copy, so without this m.offset would keep climbing past the last line
-		// and the same number of Up presses would appear to do nothing before the
-		// screen finally moved.
-		m.offset = min(m.offset+1, m.maxOffset())
-		return m, nil
+		m.offset++
 	case keyMatches(msg, "up", "k"):
-		m.offset = max(m.offset-1, 0)
-		return m, nil
+		m.offset--
 	default:
 		return m, nil
 	}
+
+	cmd := scrollHistory(&m, frame, keyMatches(msg, "up", "k", "pgup"))
+
+	return m, cmd
+}
+
+func clampScreen(m *statusModel) {
+	frame := m.layout()
+	m.offset = min(m.offset, frame.maxOffset())
+	m.horizontal = min(m.horizontal, frame.limit)
 }
 
 // applyRefresh installs a fresh snapshot and stores the prior integer values
@@ -158,6 +217,7 @@ func (m statusModel) applyRefresh(msg statusRefreshedMsg) statusModel {
 	m.refreshing = false
 	if msg.err != nil {
 		m.refreshErr = msg.err
+
 		return m
 	}
 
@@ -169,8 +229,11 @@ func (m statusModel) applyRefresh(msg statusRefreshedMsg) statusModel {
 	}
 
 	m.comparable = true
+	old := m.layout()
 	m.snapshot = msg.snapshot
 	m.readAt = m.now()
+	followRefresh(&m, old)
+	clampScreen(&m)
 
 	return m
 }
@@ -186,96 +249,119 @@ func sameRun(previous Snapshot, current Snapshot) bool {
 	return previous.RunID == current.RunID
 }
 
-// View composes the frame. The header and the key line are pinned; everything
-// between them scrolls as one body, because the counter block alone is taller
-// than a standard terminal and bubbletea keeps only the last height lines of a
-// frame. Pinning the counters instead would push the header and the first
-// groups off the top with no key that could bring them back.
-func (m statusModel) View() tea.View {
-	view := tea.NewView(m.renderContent())
-	view.AltScreen = true
-
-	return view
-}
-
 func (m statusModel) renderContent() string {
 	if m.quitting {
 		return ""
 	}
 
-	width := m.width
-	if width <= 0 {
-		width = defaultTermWidth
+	frame := m.layout()
+	start := min(m.offset, frame.maxOffset())
+	end := min(start+frame.visible, len(frame.body))
+	lines := frame.header
+	lines = append(lines, frame.body[start:end]...)
+	if frame.footer != "" {
+		if frame.progress {
+			lines = append(
+				lines,
+				faintStyle.Render(fmt.Sprintf("%d-%d / %d", start+1, end, len(frame.body))),
+			)
+		}
+
+		lines = append(lines, faintStyle.Render(frame.footer))
 	}
 
-	header := m.headerBlock()
-	footer := faintStyle.Render(m.keyLine())
-
-	body := m.bodyLines(width)
-
-	visible := m.visibleBodyRows(len(strings.Split(header, "\n")))
-	offset := min(m.offset, max(len(body)-visible, 0))
-	end := min(offset+visible, len(body))
-
-	var builder strings.Builder
-	builder.WriteString(header)
-	builder.WriteString("\n\n")
-	builder.WriteString(strings.Join(body[offset:end], "\n"))
-	builder.WriteString("\n")
-	if hidden := len(body) - end; hidden > 0 {
-		builder.WriteString(faintStyle.Render(fmt.Sprintf("  %d more lines below", hidden)))
-		builder.WriteString("\n")
-	}
-
-	builder.WriteString(footer)
-	builder.WriteString("\n")
-
-	return builder.String()
+	return strings.Join(lines, "\n")
 }
 
-// bodyLines is everything that scrolls: the counter block, a blank separator,
-// then the activity block. View and the scroll keys both read it. The last
-// scrollable line has the same number in both.
-func (m statusModel) bodyLines(width int) []string {
-	lines := append(strings.Split(statusCounterBlock(m.snapshot, m.previous, width), "\n"), "")
-
-	return append(lines, strings.Split(m.activityBlock(width), "\n")...)
+type screenLayout struct {
+	header        []string
+	body          []string
+	visible       int
+	footer        string
+	progress      bool
+	limit         int
+	eventStart    int
+	activityStart int
 }
 
-// maxOffset is the furthest the body can scroll before its last line sits at
-// the bottom of the window. Scrolling past it would move nothing.
+func (frame screenLayout) maxOffset() int {
+	return max(0, len(frame.body)-frame.visible)
+}
+
 func (m statusModel) maxOffset() int {
+	return m.layout().maxOffset()
+}
+
+// Keep the header visible unless the terminal needs every row for data.
+func (m statusModel) layout() screenLayout {
 	width := m.width
 	if width <= 0 {
 		width = defaultTermWidth
 	}
 
-	headerLines := len(strings.Split(m.headerBlock(), "\n"))
+	view := columns{offset: m.horizontal, limit: 0}
+	header := strings.Split(m.headerBlock(width, &view), "\n")
+	body := view.counters(m.snapshot, m.previous, width)
+	body = append(body, "")
+	activityStart := len(body)
+	body = append(body, m.activityBlock(width, &view)...)
+	eventStart := len(body)
 
-	return max(len(m.bodyLines(width))-m.visibleBodyRows(headerLines), 0)
-}
-
-// visibleBodyRows is how many body lines fit between the pinned header and the
-// pinned key line. An unknown height renders every line.
-func (m statusModel) visibleBodyRows(headerLines int) int {
-	if m.height <= 0 {
-		return int(^uint(0) >> 1)
+	for _, record := range m.history.rows {
+		body = append(body, view.cell(record, width))
 	}
 
-	// The blank line under the header, the more-lines notice, and the key line.
-	const chrome = 3
-	rows := m.height - headerLines - chrome
-	if rows < 1 {
-		return 1
+	if m.history.err != nil {
+		body = append(
+			body,
+			view.cell("history.error "+stringValueText(m.history.err.Error()), width),
+		)
 	}
 
-	return rows
+	footer := m.keyLine(width)
+	visible := len(body)
+	if m.height > 0 {
+		visible = m.height
+		if visible == 1 {
+			footer = ""
+		}
+
+		if footer != "" {
+			visible--
+		}
+
+		if len(header) >= visible {
+			activityStart += len(header)
+			eventStart += len(header)
+			body = append(header, body...)
+			header = nil
+		}
+
+		visible -= len(header)
+	}
+
+	progress := visible > 1 && len(body) > visible &&
+		width >= len(fmt.Sprintf("%[1]d-%[1]d / %[1]d", len(body)))
+	if progress {
+		visible--
+	}
+
+	return screenLayout{
+		header:        header,
+		limit:         view.limit,
+		eventStart:    eventStart,
+		activityStart: activityStart,
+		body:          body,
+		visible:       visible,
+		footer:        footer,
+		progress:      progress,
+	}
 }
 
 // headerBlock shows the title and details of the snapshot and the time of the
 // last successful read. A failed refresh shows that time with the failure
 // reason.
-func (m statusModel) headerBlock() string {
+func (m statusModel) headerBlock(width int, view *columns) string {
 	stamp := inLocalZone(m.readAt).Format("15:04:05")
 	last := fmt.Sprintf("read_at=%s  interval=%s", stamp, m.interval)
 	if m.paused {
@@ -286,88 +372,35 @@ func (m statusModel) headerBlock() string {
 		last += fmt.Sprintf(`  refresh_error=%q`, m.refreshErr.Error())
 	}
 
-	lines := []string{headerStyle.Render(m.snapshot.Title)}
+	const titleAndTime = 2
+	lines := make([]string, 0, len(m.snapshot.Details)+titleAndTime)
+
+	lines = append(lines, headerStyle.Render(view.cell(m.snapshot.Title, width)))
 	for _, detail := range m.snapshot.Details {
-		lines = append(lines, faintStyle.Render(detail))
+		lines = append(lines, faintStyle.Render(view.cell(detail, width)))
 	}
 
-	lines = append(lines, faintStyle.Render(last))
+	lines = append(lines, faintStyle.Render(view.cell(last, width)))
 
 	return strings.Join(lines, "\n")
 }
 
-func (m statusModel) keyLine() string {
-	keys := "up/down scroll   p pause   r refresh   q quit"
+func (m statusModel) keyLine(width int) string {
+	pause := "pause"
 	if m.paused {
-		keys = "up/down scroll   p resume   r refresh   q quit"
+		pause = "resume"
 	}
 
-	if m.refreshing {
-		keys += "   reading"
+	keys := "arrows scroll  Home left  PgUp/PgDn  End activity  p " + pause + "  r refresh  q quit"
+	if len(keys) > width {
+		keys = "arrows scroll  p " + pause + "  r refresh  q quit"
 	}
 
-	return keys
-}
-
-// statusCounterBlock lays out the counters in four columns: the name, the
-// digit-grouped value, the unit, and the change since the previous read. Column
-// widths come from one pass over the counters, and a value growing a digit does
-// not shift the columns beside it.
-func statusCounterBlock(snapshot Snapshot, previous map[string]int64, width int) string {
-	counters := snapshot.Counters
-	nameWidth := 0
-	valueWidth := 0
-	deltaWidth := 0
-
-	for _, counter := range counters {
-		nameWidth = max(nameWidth, len(counter.Name))
-		valueWidth = max(valueWidth, len(statusValueText(counter.Value)))
-		deltaWidth = max(deltaWidth, len(statusDeltaText(counter, previous)))
+	if m.refreshing || m.history.loading {
+		keys = "reading  " + keys
 	}
 
-	lines := make([]string, 0, len(counters)+8)
-	group := ""
-
-	for _, counter := range counters {
-		if counter.Group != group && group != "" {
-			lines = append(lines, "")
-		}
-
-		group = counter.Group
-		lines = append(
-			lines,
-			statusCounterLine(counter, previous, nameWidth, valueWidth, deltaWidth, width),
-		)
-	}
-
-	return strings.Join(lines, "\n")
-}
-
-func statusCounterLine(
-	counter Field,
-	previous map[string]int64,
-	nameWidth int,
-	valueWidth int,
-	deltaWidth int,
-	width int,
-) string {
-	name := padTo(counter.Name, nameWidth)
-	value := padLeftTo(statusValueText(counter.Value), valueWidth)
-	unit := padTo(counter.Unit, statusUnitWide)
-	delta := padLeftTo(statusDeltaText(counter, previous), deltaWidth)
-
-	line := name + strings.Repeat(" ", statusValueGap) + value +
-		strings.Repeat(" ", statusUnitGap) + unit + delta
-	line = strings.TrimRight(line, " ")
-	if len(line) > width {
-		line = fitTail(line, width)
-	}
-
-	if strings.TrimSpace(delta) == "" || strings.TrimSpace(delta) == "+0" {
-		return faintStyle.Render(line)
-	}
-
-	return line
+	return ansi.Truncate(keys, width, "")
 }
 
 // statusValueText renders a value for the screen: digits grouped, and a
@@ -425,53 +458,46 @@ func statusDeltaText(field Field, previous map[string]int64) string {
 	return deltaText(field.Value.integer-prior, true)
 }
 
-// activityBlock renders every unit of work as an indented block of name=value
-// pairs. View owns the scrolling.
-func (m statusModel) activityBlock(width int) string {
+func (m statusModel) activityBlock(width int, view *columns) []string {
 	rows := m.snapshot.Activity
-	header := headerStyle.Render(fmt.Sprintf("activity  rows=%d", len(rows)))
-	if len(rows) == 0 {
-		return header + "\n" + faintStyle.Render("  none running, none queued")
+	lines := []string{
+		headerStyle.Render(view.cell(fmt.Sprintf("activity  rows=%d", len(rows)), width)),
 	}
-
-	lines := []string{header}
+	if len(rows) == 0 && m.snapshot.History == nil {
+		lines = append(lines, faintStyle.Render(view.cell("  none running, none queued", width)))
+	}
 
 	for index, row := range rows {
-		lines = append(lines, statusActivityRow(index, row, width)...)
+		lines = append(lines, view.activityRow(index, row, width)...)
 	}
 
-	return strings.Join(lines, "\n")
+	return lines
 }
 
-// statusActivityRow renders one unit of work. A field name includes its unit,
-// and the row has no unit column.
-//
-// A row with no fields still renders a line. A source can return an empty row,
-// for example after a version mismatch with the program it reads.
-func statusActivityRow(index int, row []Field, width int) []string {
-	pairs := make([]string, 0, len(row))
-	for _, field := range row {
-		pairs = append(pairs, field.Name+"="+statusValueText(field.Value))
+func (view *columns) activityRow(index int, row []Field, width int) []string {
+	current := fmt.Sprintf("  [%d]", index)
+	if len(row) == 0 {
+		current += " (no fields reported)"
 	}
 
-	if len(pairs) == 0 {
-		return []string{fmt.Sprintf("  [%d] (no fields reported)", index)}
-	}
+	var lines []string
 
-	lines := []string{fmt.Sprintf("  [%d] %s", index, pairs[0])}
-	current := "     "
-
-	for _, pair := range pairs[1:] {
-		if len(current)+len(pair)+2 > width {
-			lines = append(lines, faintStyle.Render(strings.TrimRight(current, " ")))
-			current = "     "
+	for i, field := range row {
+		pair := field.Name + "=" + statusValueText(field.Value)
+		switch {
+		case i == 0:
+			current += " " + pair
+		case ansi.StringWidth(current)+ansi.StringWidth(pair)+columnGap <= width:
+			current += "  " + pair
+		default:
+			lines = append(lines, view.cell(current, width))
+			current = "     " + pair
 		}
-
-		current += pair + "  "
 	}
 
-	if strings.TrimSpace(current) != "" {
-		lines = append(lines, faintStyle.Render(strings.TrimRight(current, " ")))
+	lines = append(lines, view.cell(current, width))
+	for i := 1; i < len(lines); i++ {
+		lines[i] = faintStyle.Render(lines[i])
 	}
 
 	return lines
@@ -549,47 +575,4 @@ func statusRefreshCmd(source Source) tea.Cmd {
 // keyMatches reports whether the pressed key equals any of the given names.
 func keyMatches(msg tea.KeyPressMsg, keys ...string) bool {
 	return slices.Contains(keys, msg.String())
-}
-
-// padTo pads text with trailing spaces to a display width of width, measured in
-// runes. A multibyte ellipsis counts as one column. It assumes text already
-// fits; fit it first with fitTail.
-func padTo(text string, width int) string {
-	gap := width - utf8.RuneCountInString(text)
-	if gap <= 0 {
-		return text
-	}
-
-	return text + strings.Repeat(" ", gap)
-}
-
-// padLeftTo right-aligns text within width by prepending spaces, measured in
-// runes.
-func padLeftTo(text string, width int) string {
-	gap := width - utf8.RuneCountInString(text)
-	if gap <= 0 {
-		return text
-	}
-
-	return strings.Repeat(" ", gap) + text
-}
-
-// fitTail keeps the head of text and drops the tail with a trailing ellipsis
-// when it overflows width. Width and slicing are rune-based, and the ellipsis
-// is counted once.
-func fitTail(text string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-
-	runes := []rune(text)
-	if len(runes) <= width {
-		return text
-	}
-
-	if width == 1 {
-		return "…"
-	}
-
-	return string(runes[:width-1]) + "…"
 }

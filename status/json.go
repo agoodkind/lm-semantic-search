@@ -34,7 +34,7 @@ func WriteJSON(writer io.Writer, snapshot Snapshot) error {
 	}
 
 	encoding.buffer.WriteString("\n")
-	if _, err := writer.Write(encoding.buffer.Bytes()); err != nil {
+	if err := WriteReport(writer, encoding.buffer.Bytes(), true, snapshot.History); err != nil {
 		slog.Error("write status snapshot failed", "err", err)
 		return fmt.Errorf("write status snapshot: %w", err)
 	}

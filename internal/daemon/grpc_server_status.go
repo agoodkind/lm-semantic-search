@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 
 	"goodkind.io/gklog/version"
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
@@ -18,12 +19,14 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// GetStatus reports what the daemon is doing and what its counters read, as one
-// flat list of named observations plus the work in flight.
+// GetStatus reports current work, raw metrics, and the daemon state directory.
 //
-// It reports only non-terminal work, so the reply stays a few kilobytes rather
-// than growing with job history the way ListJobs does. File-change waits appear
-// as watcher activity until their converge job is registered.
+// Local clients read activity history separately from the state directory.
+// Each metric reports the value and unit at the time of the request.
+//
+// Example metric:
+//
+//	{"name":"jobs_active","intValue":"2","unit":"jobs"}
 func (server *GRPCServer) GetStatus(
 	ctx context.Context,
 	request *pb.GetStatusRequest,
@@ -37,6 +40,21 @@ func (server *GRPCServer) GetStatus(
 		return nil, status.Error(
 			adapterr.Respond(ctx, adapterr.NewInternal("resolve process id", pidErr)),
 		)
+	}
+
+	root := server.manager.config.StateRoot
+	if root != "" {
+		absolute, pathErr := filepath.Abs(root)
+		if pathErr != nil {
+			return nil, status.Error(
+				adapterr.Respond(
+					ctx,
+					adapterr.NewInternal("resolve daemon state directory", pathErr),
+				),
+			)
+		}
+
+		root = absolute
 	}
 
 	now := clock.Now()
@@ -70,6 +88,7 @@ func (server *GRPCServer) GetStatus(
 			),
 		},
 		Maintenance: toMaintenanceStatus(daemon.Maintenance),
+		StateRoot:   &root,
 		DisplayText: "",
 	}
 	response.DisplayText = server.envelopeText(
