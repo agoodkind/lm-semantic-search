@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	goruntime "runtime"
 	"sync"
 	"unsafe"
 
@@ -51,7 +52,8 @@ type inProcessONNXRuntime struct {
 	session   *C.lms_onnx_session
 	tokenizer *genericTokenizer
 	preset    offlinemodel.Preset
-	mutex     sync.Mutex
+	mutex     sync.Mutex // Protect the tokenizer while native inference runs independently.
+	runs      chan struct{}
 }
 
 // NewProvider returns the in-process ONNX provider for the offline model the
@@ -123,7 +125,21 @@ func initializeONNXRuntime(
 	modelPath := C.CString(files.modelPath)
 	defer C.free(unsafe.Pointer(modelPath))
 	errorBuffer := make([]byte, onnxErrorBufferBytes)
-	session := C.lms_onnx_session_create(modelPath, (*C.char)(unsafe.Pointer(&errorBuffer[0])))
+	// Concurrent runs share the session's worker pool. Reserve one caller
+	// per run and bound the number of simultaneous attention tensors.
+	const (
+		maxRuns     = 3
+		maxThreads  = 10
+		coresPerRun = 2
+	)
+	cores := min(goruntime.GOMAXPROCS(0), goruntime.NumCPU())
+	runs := min(maxRuns, (cores+coresPerRun-1)/coresPerRun)
+	threads := min(maxThreads, cores-runs+1)
+	session := C.lms_onnx_session_create(
+		modelPath,
+		C.int(threads),
+		(*C.char)(unsafe.Pointer(&errorBuffer[0])),
+	)
 	if session == nil {
 		sessionErr := fmt.Errorf(
 			"initialize ONNX Runtime for %q: %s",
@@ -147,6 +163,7 @@ func initializeONNXRuntime(
 		tokenizer: tokenizer,
 		preset:    preset,
 		mutex:     sync.Mutex{},
+		runs:      make(chan struct{}, runs),
 	}, nil
 }
 
@@ -179,10 +196,12 @@ func (provider *onnxProvider) Embed(
 	ctx context.Context,
 	text string,
 ) ([]float32, error) {
-	outcome, err := provider.embedOne(ctx, text)
+	outcomes, err := provider.runtime.embed(ctx, []string{text})
 	if err != nil {
 		return nil, err
 	}
+
+	outcome := outcomes[0]
 	if outcome.rejection != onnxInputAccepted {
 		preset := provider.runtime.preset
 		rejectionErr := provider.explainRejection(outcome, len(text))
@@ -310,107 +329,67 @@ func (provider *onnxProvider) explainRejection(
 	}
 }
 
-// embedOne tokenizes one input and runs the model over it when it fits the
-// model's token limit. It never shortens the input to make it fit.
-func (provider *onnxProvider) embedOne(
+func (runtime *inProcessONNXRuntime) run(
 	ctx context.Context,
-	text string,
-) (onnxEmbedOutcome, error) {
-	if err := ctx.Err(); err != nil {
-		slog.WarnContext(ctx, "ONNX embedding cancelled before start", "err", err)
-		return failedONNXEmbedOutcome(), fmt.Errorf("generate ONNX embedding: %w", err)
+	input batchTensors,
+) ([]float32, error) {
+	select {
+	case runtime.runs <- struct{}{}:
+		defer func() { <-runtime.runs }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for ONNX inference: %w", ctx.Err())
 	}
-
-	// Classify the input before taking the runtime lock. An input carrying a NUL
-	// byte or past the tokenizer's byte ceiling can never yield a vector over the
-	// whole content, and tokenizing it anyway would build a complete encoding,
-	// discard it, and hold the shared runtime (with every other embedding and
-	// health probe queued behind it) for as long as that took.
-	if rejection := provider.runtime.tokenizer.classifyInput(text); rejection != onnxInputAccepted {
-		return onnxEmbedOutcome{
-			vector:     nil,
-			tokenCount: 0,
-			rejection:  rejection,
-		}, nil
-	}
-
-	provider.runtime.mutex.Lock()
-	defer provider.runtime.mutex.Unlock()
 
 	if err := ctx.Err(); err != nil {
-		slog.WarnContext(ctx, "ONNX embedding cancelled while waiting for runtime", "err", err)
-		return failedONNXEmbedOutcome(), fmt.Errorf("generate ONNX embedding: %w", err)
+		return nil, fmt.Errorf("start ONNX inference: %w", err)
 	}
 
-	encoded, err := provider.runtime.tokenizer.encode(text)
-	if err != nil {
-		return failedONNXEmbedOutcome(), err
+	preset := runtime.preset
+	dimension := int(preset.Dimension)
+	if !input.valid() || dimension <= 0 || dimension > math.MaxInt/len(input.ids) {
+		return nil, errInvalidBatch
 	}
-	if encoded.rejection != onnxInputAccepted {
-		return onnxEmbedOutcome{
-			vector:     nil,
-			tokenCount: encoded.tokenCount,
-			rejection:  encoded.rejection,
-		}, nil
-	}
-	preset := provider.runtime.preset
-	embeddingDimension := int(preset.Dimension)
-	tokenEmbeddings := make([]float32, len(encoded.inputIDs)*embeddingDimension)
+
+	output := make([]float32, len(input.ids)*dimension)
 	var outputCount C.size_t
+
 	errorBuffer := make([]byte, onnxErrorBufferBytes)
 	useTokenTypeIDs := C.int(0)
 	if preset.UsesTokenTypeIDs {
 		useTokenTypeIDs = 1
 	}
+
 	result := C.lms_onnx_run(
-		provider.runtime.session,
-		(*C.int64_t)(unsafe.Pointer(&encoded.inputIDs[0])),
-		(*C.int64_t)(unsafe.Pointer(&encoded.attentionMask[0])),
-		(*C.int64_t)(unsafe.Pointer(&encoded.tokenTypeIDs[0])),
+		runtime.session,
+		(*C.int64_t)(unsafe.Pointer(&input.ids[0])),
+		(*C.int64_t)(unsafe.Pointer(&input.mask[0])),
+		(*C.int64_t)(unsafe.Pointer(&input.types[0])),
 		useTokenTypeIDs,
-		C.size_t(len(encoded.inputIDs)),
-		C.size_t(embeddingDimension),
-		(*C.float)(unsafe.Pointer(&tokenEmbeddings[0])),
-		C.size_t(len(tokenEmbeddings)),
+		C.size_t(input.rows),
+		C.size_t(input.width),
+		C.size_t(dimension),
+		(*C.float)(unsafe.Pointer(&output[0])),
+		C.size_t(len(output)),
 		&outputCount,
 		(*C.char)(unsafe.Pointer(&errorBuffer[0])),
 		C.size_t(len(errorBuffer)),
 	)
 	if result != 0 {
-		return failedONNXEmbedOutcome(), fmt.Errorf(
-			"run ONNX embedding model %q: %s",
-			preset.Name,
-			cErrorMessage(errorBuffer),
-		)
-	}
-	if int(outputCount) != len(tokenEmbeddings) {
-		return failedONNXEmbedOutcome(), fmt.Errorf(
-			"ONNX embedding model %q returned %d values, want %d",
-			preset.Name,
-			outputCount,
-			len(tokenEmbeddings),
-		)
-	}
-	vector, poolErr := poolAndNormalize(
-		tokenEmbeddings,
-		encoded.attentionMask,
-		embeddingDimension,
-		preset.Pooling,
-	)
-	if poolErr != nil {
-		return failedONNXEmbedOutcome(), poolErr
-	}
-	return onnxEmbedOutcome{
-		vector:     vector,
-		tokenCount: encoded.tokenCount,
-		rejection:  onnxInputAccepted,
-	}, nil
-}
+		err := fmt.Errorf("%w %q: %s", errInference, preset.Name, cErrorMessage(errorBuffer))
+		slog.ErrorContext(ctx, "ONNX inference failed", "model", preset.Name, "err", err)
 
-// failedONNXEmbedOutcome is the zero outcome returned alongside an error, so
-// no caller mistakes a failed run for an embedded input.
-func failedONNXEmbedOutcome() onnxEmbedOutcome {
-	return onnxEmbedOutcome{vector: nil, tokenCount: 0, rejection: onnxInputAccepted}
+		return nil, err
+	}
+
+	if int(outputCount) != len(output) {
+		return nil, errInvalidBatch
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("finish ONNX inference: %w", err)
+	}
+
+	return output, nil
 }
 
 func (provider *onnxProvider) EmbedBatch(
@@ -431,14 +410,15 @@ func (provider *onnxProvider) EmbedBatch(
 	// and its reason code. A returned vector always covers the whole input, and
 	// the split-and-retry loop of the caller divides an input that does not
 	// fit.
+	outcomes, err := provider.runtime.embed(ctx, texts)
+	if err != nil {
+		return embedding.BatchResult{}, err
+	}
+
 	vectors := make([][]float32, len(texts))
 	var skipped []embedding.SkippedInput
 	refusedEmpty := 0
-	for index, text := range texts {
-		outcome, embedErr := provider.embedOne(ctx, text)
-		if embedErr != nil {
-			return embedding.BatchResult{}, embedErr
-		}
+	for index, outcome := range outcomes {
 		if outcome.rejection != onnxInputAccepted {
 			if outcome.rejection == onnxInputEmpty {
 				refusedEmpty++

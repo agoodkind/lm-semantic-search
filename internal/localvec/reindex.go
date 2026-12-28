@@ -130,6 +130,11 @@ func (store *Store) PromoteStaging(
 		return semantic.ErrCollectionMissing
 	}
 
+	// Save the graph before making the staging directory searchable.
+	if err := saveIndexFile(staging.path, staging); err != nil {
+		return err
+	}
+
 	if err := replaceCollectionDirectory(staging.path, live.path); err != nil {
 		slog.ErrorContext(
 			ctx,
@@ -147,14 +152,16 @@ func (store *Store) PromoteStaging(
 		live.index.Close()
 	}
 
-	live.rows = cloneRows(staging.rows)
-	live.reuseRows = buildReuseRowIndex(live.rows)
+	live.rows = staging.rows
+	live.reuseRows = staging.reuseRows
+	live.keys = staging.keys
 	live.index = staging.index
 	live.dimensions = staging.dimensions
 	live.loaded = true
 	live.exists = true
 	staging.rows = nil
 	staging.reuseRows = nil
+	staging.keys = nil
 	staging.index = nil
 	staging.dimensions = 0
 	staging.loaded = true

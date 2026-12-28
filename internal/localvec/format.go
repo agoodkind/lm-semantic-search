@@ -299,6 +299,15 @@ func readRows(path string) (rows []row, exists bool, healed bool, err error) {
 	lines := make([][]byte, 0)
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), jsonLineMaxBytes)
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		// A complete final object can still lack its newline after a crash.
+		// Rewrite that file before the next append joins two JSON objects.
+		if atEOF && len(data) > 0 && data[len(data)-1] != '\n' {
+			healed = true
+		}
+
+		return bufio.ScanLines(data, atEOF)
+	})
 
 	for scanner.Scan() {
 		line := make([]byte, len(scanner.Bytes()))

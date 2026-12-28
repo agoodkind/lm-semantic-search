@@ -474,6 +474,7 @@ func (store *Store) collectionForName(
 	}
 
 	stored = newCollection(collectionName, collectionPath)
+	stored.staging = staging
 	store.collections[key] = stored
 
 	return stored, nil

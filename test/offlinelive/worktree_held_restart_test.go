@@ -5,7 +5,6 @@ package offlinelive
 import (
 	"os"
 	"testing"
-	"time"
 
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -16,10 +15,6 @@ const (
 	// first build, which is the condition under which starting it early embeds
 	// content the sibling is about to hold.
 	restartedConcurrentIndexJobs = 2
-
-	// firstSweepSettle outlasts the few seconds before the restarted daemon's
-	// first background sweep, so the sweep has run its repair and retry passes.
-	firstSweepSettle = 10 * time.Second
 
 	// crashAfterFiles is how many files each build checkpoints before the
 	// daemon is killed.
@@ -127,11 +122,8 @@ func restartedHeldOptions() harnessOptions {
 	}
 }
 
-// requireWorktreeBuildWaitsForSibling starts the sibling's first build and
-// asserts the worktree starts no build for a window covering the first
-// background sweep while it runs, then builds from the sibling's vectors once it
-// completes. afterSiblingStarts, when set, runs once the sibling's build has
-// started.
+// Check recorded job times so a fast source build can finish before the
+// first sweep and a short worktree build cannot escape detection between polls.
 func (harness *harness) requireWorktreeBuildWaitsForSibling(repository string, worktree string, afterSiblingStarts func()) {
 	harness.t.Helper()
 
@@ -145,32 +137,28 @@ func (harness *harness) requireWorktreeBuildWaitsForSibling(repository string, w
 	if afterSiblingStarts != nil {
 		afterSiblingStarts()
 	}
-	deadline := time.Now().Add(firstSweepSettle)
-	for time.Now().Before(deadline) {
-		if job := harness.indexStatusAt(worktree).GetActiveJob(); job != nil {
-			harness.t.Fatalf(
-				"worktree build %s started by %q while its sibling's first build runs",
-				job.GetId(),
-				job.GetClient().GetName(),
-			)
-		}
-		time.Sleep(pollInterval)
-	}
-
 	parentRun := harness.waitForJob(parentJobID)
 	requireCompleted(harness.t, parentRun)
-
-	waitDeadline := time.Now().Add(worktreeJobAppearTimeout)
-	for time.Now().Before(waitDeadline) {
-		if job, started := harness.newJobFor(registered.GetId(), earlierJobs); started {
-			worktreeRun := harness.waitForJob(job.GetId())
-			requireCompleted(harness.t, worktreeRun)
-			requireReusedWithoutEmbedding(harness.t, worktreeRun)
-			return
-		}
-		time.Sleep(pollInterval)
+	if parentRun.GetCompletedAt() == nil {
+		harness.t.Fatal("The source build did not report its completion time.")
 	}
-	harness.t.Fatalf("worktree build did not start within %s of its sibling's first build completing", worktreeJobAppearTimeout)
+
+	harness.waitForStatusWithin(worktree, worktreeJobAppearTimeout, "The worktree did not start a build after the source finished", func(*pb.GetIndexResponse) bool {
+		_, started := harness.newJobFor(registered.GetId(), earlierJobs)
+		return started
+	})
+
+	for _, job := range harness.jobsFor(registered.GetId()) {
+		if _, earlier := earlierJobs[job.GetId()]; earlier {
+			continue
+		}
+		if job.GetStartedAt().AsTime().Before(parentRun.GetCompletedAt().AsTime()) {
+			harness.t.Fatalf("The worktree started at %s before the source finished at %s.", job.GetStartedAt().AsTime(), parentRun.GetCompletedAt().AsTime())
+		}
+		worktreeRun := harness.waitForJob(job.GetId())
+		requireCompleted(harness.t, worktreeRun)
+		requireReusedWithoutEmbedding(harness.t, worktreeRun)
+	}
 }
 
 func (harness *harness) jobIDsFor(codebaseID string) map[string]struct{} {

@@ -124,6 +124,7 @@ void lms_onnx_session_free(lms_onnx_session *session) {
 
 lms_onnx_session *lms_onnx_session_create(
     const char *model_path,
+    int intra_op_threads,
     char *error_buffer
 ) {
     if (model_path == NULL || model_path[0] == '\0') {
@@ -200,7 +201,7 @@ lms_onnx_session *lms_onnx_session_create(
         return NULL;
     }
 
-    status = api->SetIntraOpNumThreads(options, 1);
+    status = api->SetIntraOpNumThreads(options, intra_op_threads);
     if (lms_onnx_status_error(
             api,
             status,
@@ -265,6 +266,7 @@ int lms_onnx_run(
     const int64_t *attention_mask,
     const int64_t *token_type_ids,
     int use_token_type_ids,
+    size_t batch_size,
     size_t token_count,
     size_t embedding_dimension,
     float *output,
@@ -274,7 +276,12 @@ int lms_onnx_run(
     size_t error_buffer_length
 ) {
     if (session == NULL || input_ids == NULL || attention_mask == NULL ||
-        token_count == 0 || embedding_dimension == 0 || output == NULL ||
+        batch_size == 0 || token_count == 0 || embedding_dimension == 0 ||
+        batch_size > INT64_MAX || token_count > INT64_MAX ||
+        embedding_dimension > INT64_MAX || batch_size > SIZE_MAX / token_count ||
+        batch_size * token_count > SIZE_MAX / sizeof(int64_t) ||
+        batch_size * token_count > output_capacity / embedding_dimension ||
+        output_capacity > SIZE_MAX / sizeof(float) || output == NULL ||
         output_count == NULL ||
         (use_token_type_ids != 0 && token_type_ids == NULL)) {
         return lms_onnx_plain_error(
@@ -285,8 +292,8 @@ int lms_onnx_run(
     }
 
     const OrtApi *api = session->api;
-    int64_t shape[] = {1, (int64_t)token_count};
-    size_t input_bytes = token_count * sizeof(int64_t);
+    int64_t shape[] = {(int64_t)batch_size, (int64_t)token_count};
+    size_t input_bytes = batch_size * token_count * sizeof(int64_t);
     OrtValue *input_values[] = {NULL, NULL, NULL};
     OrtValue *result = NULL;
     OrtTensorTypeAndShapeInfo *result_info = NULL;
@@ -385,6 +392,20 @@ int lms_onnx_run(
         goto cleanup;
     }
 
+    ONNXTensorElementDataType element_type;
+    status = api->GetTensorElementType(result_info, &element_type);
+    if (lms_onnx_status_error(api, status, error_buffer, error_buffer_length)) {
+        goto cleanup;
+    }
+    if (element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+        lms_onnx_plain_error(
+            "ONNX model must return float32 embeddings",
+            error_buffer,
+            error_buffer_length
+        );
+        goto cleanup;
+    }
+
     size_t dimension_count = 0;
     status = api->GetDimensionsCount(result_info, &dimension_count);
     if (lms_onnx_status_error(
@@ -414,7 +435,7 @@ int lms_onnx_run(
         )) {
         goto cleanup;
     }
-    if (dimensions[0] != 1 || dimensions[1] != (int64_t)token_count ||
+    if (dimensions[0] != shape[0] || dimensions[1] != shape[1] ||
         dimensions[2] != (int64_t)embedding_dimension) {
         lms_onnx_plain_error(
             "ONNX model returned an unexpected embedding shape",
@@ -434,9 +455,9 @@ int lms_onnx_run(
         )) {
         goto cleanup;
     }
-    if (element_count > output_capacity) {
+    if (element_count != batch_size * token_count * embedding_dimension) {
         lms_onnx_plain_error(
-            "ONNX output buffer is too small",
+            "ONNX model returned an unexpected embedding count",
             error_buffer,
             error_buffer_length
         );
