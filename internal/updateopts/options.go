@@ -169,14 +169,25 @@ func StatePath(overrides Overrides) (string, error) {
 	return filepath.Join(stateRoot, updateStateFileName), nil
 }
 
-// ApplyAll updates the CLI, MCP, and daemon binaries as one set through
-// selfupdate.ApplyAll. It validates every candidate in the install directory
-// before it replaces any binary, and a failing candidate leaves all three
-// installed binaries unchanged.
+// ApplyAll updates the CLI, MCP adapter, and daemon together.
+//
+// A development build in any slot blocks replacement. The updater validates
+// every candidate before replacing any binary.
+//
+// Example result after a successful update:
+//
+//	ApplyAllResult{UpdateAvailable: true, Applied: true}
 func ApplyAll(ctx context.Context, overrides Overrides) (ApplyAllResult, error) {
 	options, err := Options(overrides)
 	if err != nil {
 		return ApplyAllResult{}, err
+	}
+
+	// A release daemon can share a directory with a development client.
+	if !overrides.DryRun {
+		if err := CheckReleaseInstall(ctx, filepath.Dir(options[0].InstallPath)); err != nil {
+			return ApplyAllResult{}, err
+		}
 	}
 
 	authToken := resolveGitHubToken(ctx, overrides.Log)
