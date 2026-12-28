@@ -78,14 +78,14 @@ func (harness *harness) requireNoNewJobFor(codebaseID string, earlierJobs map[st
 }
 
 // newCommittedRepositoryWithWorktree creates a repository holding fileCount
-// committed sources and a nested worktree at the same commit.
+// committed sources and a sibling worktree at the same commit.
 func newCommittedRepositoryWithWorktree(t *testing.T, fileCount int) (string, string) {
 	t.Helper()
 
 	repository := newEmptyRepository(t)
 	writeGeneratedSources(t, repository, fileCount)
 	gitCommitAll(t, repository, "add sources")
-	return repository, addNestedWorktree(t, repository)
+	return repository, addWorktree(t, repository)
 }
 
 func (harness *harness) searchAt(path string, query string) *pb.SearchCodeResponse {

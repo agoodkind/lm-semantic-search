@@ -89,14 +89,6 @@ func requireEmbeddedWithoutReuse(t *testing.T, job *pb.Job) {
 	}
 }
 
-func addNamedNestedWorktree(t *testing.T, repository string, branch string) string {
-	t.Helper()
-
-	worktree := filepath.Join(repository, ".worktrees", branch)
-	gitRun(t, repository, "worktree", "add", "--quiet", "-b", branch, worktree)
-	return worktree
-}
-
 func newSmallCommittedRepository(t *testing.T) string {
 	t.Helper()
 
@@ -109,8 +101,8 @@ func newSmallCommittedRepository(t *testing.T) string {
 func TestWorktreeReusesDeclaredSourceAndEmbedsOnlyMissingChunks(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	sibling := addNamedNestedWorktree(t, repository, siblingWorktreeBranch)
-	target := addNestedWorktree(t, repository)
+	sibling := addWorktreeFrom(t, repository, siblingWorktreeBranch, "HEAD")
+	target := addWorktree(t, repository)
 	writeGeneratedSourceRange(t, sibling, sharedExtraSourceIndex, 1)
 	writeGeneratedSourceRange(t, target, sharedExtraSourceIndex, 1)
 	writeGeneratedSourceRange(t, target, targetOnlySourceIndex, 1)
@@ -153,7 +145,7 @@ func TestWorktreeReusesDeclaredSourceAndEmbedsOnlyMissingChunks(t *testing.T) {
 func TestWorktreeWithUnregisteredDeclaredSourceBuildsIndependently(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 
 	targetRun := harness.waitForJob(harness.startIndexWithSourceAt(target, repository))
 	requireCompleted(t, targetRun)
@@ -171,7 +163,7 @@ func TestWorktreeWithUnindexedDeclaredSourceBuildsIndependently(t *testing.T) {
 	}
 	writeGeneratedSources(t, repository, smallRepositoryFileCount)
 	gitCommitAll(t, repository, "add sources")
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 
 	targetRun := harness.waitForJob(harness.startIndexWithSourceAt(target, repository))
 	requireCompleted(t, targetRun)
@@ -182,7 +174,7 @@ func TestWorktreeWithUnindexedDeclaredSourceBuildsIndependently(t *testing.T) {
 func TestWorktreeDoesNotReuseDeclaredSourceWithAnotherEmbeddingModel(t *testing.T) {
 	harness := newUnstartedHarness(t)
 	repository := newSmallCommittedRepository(t)
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 
 	sourceOptions := harnessOptions{offlineEmbeddingModel: offlinemodel.BGESmall}
 	harness.start(sourceOptions, true)
@@ -203,7 +195,7 @@ func TestWorktreeDoesNotReuseDeclaredSourceWithAnotherEmbeddingModel(t *testing.
 func TestWorktreeBuildsWithoutReuseWhenDeclaredSourceCollectionIsUnreadable(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 
 	requireCompleted(t, harness.waitForJob(harness.startIndexAt(repository)))
 	sourceCollection := harness.indexStatusAt(repository).GetCodebase().GetCollectionName()
@@ -225,7 +217,7 @@ func TestWorktreeBuildsWithoutReuseWhenDeclaredSourceCollectionIsUnreadable(t *t
 func TestWorktreeWithoutDeclaredSourceReusesMainCheckout(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 
 	sourceRun := harness.waitForJob(harness.startIndexAt(repository))
 	requireCompleted(t, sourceRun)
@@ -312,7 +304,7 @@ func (harness *harness) newEmptyWorktreeWithDeclaredSource() (string, string) {
 
 	repository := newEmptyRepository(harness.t)
 	gitRun(harness.t, repository, "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--message", "start empty")
-	worktree := addNestedWorktree(harness.t, repository)
+	worktree := addWorktree(harness.t, repository)
 	emptyRun := harness.waitForJob(harness.startIndexWithSourceAt(worktree, repository))
 	requireCompleted(harness.t, emptyRun)
 	if processed := emptyRun.GetProgress().GetFilesProcessed(); processed != 0 {
@@ -408,7 +400,7 @@ func TestWorktreeBuildsAfterDeclaredSourceFirstBuildFails(t *testing.T) {
 func TestUnrelatedSiblingFirstBuildDoesNotDelayWorktree(t *testing.T) {
 	harness := newHarnessWith(t, declaredSourceWaitOptions())
 	repository, worktree := harness.newEmptyWorktreeWithDeclaredSource()
-	sibling := addNamedNestedWorktree(t, repository, siblingWorktreeBranch)
+	sibling := addWorktreeFrom(t, repository, siblingWorktreeBranch, "HEAD")
 	writeGeneratedSources(t, sibling, heldParentFileCount)
 
 	siblingJobID := harness.startIndexAt(sibling)
