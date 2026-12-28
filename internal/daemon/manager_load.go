@@ -30,7 +30,12 @@ func (manager *Manager) load(ctx context.Context) error {
 		return fmt.Errorf("read registry: %w", err)
 	}
 
-	for _, codebase := range registry.Codebases {
+	records, switched, err := manager.selectProfile(registry)
+	if err != nil {
+		return fmt.Errorf("select index profile: %w", err)
+	}
+
+	for _, codebase := range records {
 		if codebase.Kind == "" {
 			codebase.Kind = model.CodebaseKindCode
 		}
@@ -84,6 +89,12 @@ func (manager *Manager) load(ctx context.Context) error {
 	manager.policyMutationMutex.Lock()
 	manager.reconcileJournalOnStartLocked()
 	manager.policyMutationMutex.Unlock()
+	if switched {
+		if err := manager.saveLocked(); err != nil {
+			return fmt.Errorf("persist index profile: %w", err)
+		}
+	}
+
 	// The backend is already attached when load runs, so a persisted
 	// maintenance mode closes its load gate before any boot-time work starts.
 	return manager.loadMaintenance(ctx)

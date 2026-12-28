@@ -44,6 +44,10 @@ Offline search is dense-only. It does not include the default profile's sparse k
 
 Above the exact-search threshold, the approximate index returns near-exact results rather than guaranteed exact nearest neighbors. Below the threshold, results are exact.
 
-## Switching back
+## Switching profiles
 
-Offline collections are stored separately from the shared Milvus collections and are not readable by the upstream tool. Switching an offline-indexed codebase back to `standard` needs a forced reindex, because the two profiles do not share an index. This is a deliberate rebuild, not a silent break.
+Within one state root, both profiles track the same repositories and share scheduling preferences and indexing pauses. Each profile keeps its own vectors, file snapshots, and job history. The upstream tool can read only the Milvus collections.
+
+After a restart, background sync builds each missing index from the source files. For an existing index, it compares the current files with that profile's last snapshot. For example, if one file changes while the offline profile runs, the standard profile updates only that file when it resumes. Switching profiles leaves the inactive collections intact.
+
+The repository scan skips document collections. Each profile needs its own document ingestion.

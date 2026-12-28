@@ -76,6 +76,7 @@ type Manager struct {
 	transitionMutex       sync.Mutex
 	policyMutationMutex   sync.Mutex
 	codebases             map[string]model.Codebase
+	profiles              model.ProfileState
 	jobs                  map[string]model.Job
 	// pendingCodeJobs holds at most one coalesced code sync request per codebase
 	// (depth 1), admitted when a non-matching-config index or sync request arrives
@@ -232,18 +233,23 @@ func newManagerWithSemanticFactory(
 	)
 }
 
-func newManagerWithDependencies(
+func initializeManager(
 	ctx context.Context,
 	cfg config.Config,
 	dependencies managerDependencies,
-) (*Manager, error) {
-	manager := &Manager{
-		config:                  cfg,
-		mu:                      sync.Mutex{},
-		policyMutationBlocked:   false,
-		transitionMutex:         sync.Mutex{},
-		policyMutationMutex:     sync.Mutex{},
-		codebases:               map[string]model.Codebase{},
+) *Manager {
+	return &Manager{
+		config:                cfg,
+		mu:                    sync.Mutex{},
+		policyMutationBlocked: false,
+		transitionMutex:       sync.Mutex{},
+		policyMutationMutex:   sync.Mutex{},
+		codebases:             map[string]model.Codebase{},
+		profiles: model.ProfileState{
+			RootBackend:   "",
+			ActiveBackend: "",
+			Inactive:      nil,
+		},
 		jobs:                    map[string]model.Job{},
 		pendingCodeJobs:         map[string]pendingCodeRequest{},
 		interruptedConvergeJobs: map[string]model.Job{},
@@ -299,6 +305,14 @@ func newManagerWithDependencies(
 		},
 		modelDownload: nil,
 	}
+}
+
+func newManagerWithDependencies(
+	ctx context.Context,
+	cfg config.Config,
+	dependencies managerDependencies,
+) (*Manager, error) {
+	manager := initializeManager(ctx, cfg, dependencies)
 	if err := store.EnsureDir(cfg.GraphDir); err != nil {
 		slog.ErrorContext(
 			ctx,
@@ -366,7 +380,7 @@ func newManagerWithDependencies(
 	}
 
 	manager.jobJournal = newJobJournalWriter(
-		cfg.JobsPath,
+		manager.config.JobsPath,
 		func(path string, event model.JobEvent) error {
 			return manager.appendJobEvent(path, event)
 		},
@@ -446,6 +460,7 @@ func (manager *Manager) saveLocked() error {
 	)
 	registry := model.RegistryFile{
 		Codebases: codebases,
+		Profiles:  manager.profiles,
 		UpdatedAt: clock.Now(),
 	}
 	if err := store.WriteRegistry(manager.config.RegistryPath, registry); err != nil {

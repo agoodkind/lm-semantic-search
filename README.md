@@ -88,17 +88,13 @@ To try the offline profile without changing the installed daemon, run [`lm-seman
 
 Offline search is dense-only. It does not include the default profile's BM25 sparse search and hybrid reranking.
 
-Offline collections are stored separately from the default Milvus collections. After switching an offline-indexed codebase back to `standard`, force a reindex:
+Keep both profiles on one state root so they share the list of tracked repositories. To switch back to Milvus, run the following command and restart the daemon.
 
 ```bash
 lm-semantic-search profile standard
 ```
 
-Restart the daemon, then run:
-
-```bash
-lm-semantic-search codebase index /absolute/path/to/repo --force
-```
+Background sync builds missing indexes and updates existing ones automatically. Switching profiles does not require a forced reindex.
 
 ## MCP Installation
 
