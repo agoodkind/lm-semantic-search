@@ -24,18 +24,10 @@ const (
 	revisedSourceCount = 10
 )
 
-func addNestedWorktreeFrom(t *testing.T, repository string, branch string, startPoint string) string {
+func addWorktreeWithOwnCommit(t *testing.T, repository string, branch string) string {
 	t.Helper()
 
-	worktree := filepath.Join(repository, ".worktrees", branch)
-	gitRun(t, repository, "worktree", "add", "--quiet", "-b", branch, worktree, startPoint)
-	return worktree
-}
-
-func addNestedWorktreeWithOwnCommit(t *testing.T, repository string, branch string) string {
-	t.Helper()
-
-	worktree := addNamedNestedWorktree(t, repository, branch)
+	worktree := addWorktreeFrom(t, repository, branch, "HEAD")
 	writeGeneratedSourceRange(t, worktree, targetOnlySourceIndex, 1)
 	gitCommitAll(t, worktree, "add target source")
 	return worktree
@@ -102,7 +94,7 @@ func (harness *harness) indexInOrder(earlier string, later string) {
 func TestDiscoveredWorktreeRecordsIndexedMainCheckoutAndEmbedsOnlyAbsentFiles(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 	writeGeneratedSourceRange(t, target, targetOnlySourceIndex, 1)
 
 	sourceRun := harness.waitForJob(harness.startIndexAt(repository))
@@ -132,11 +124,11 @@ func TestDiscoveredWorktreeRecordsIndexedMainCheckoutAndEmbedsOnlyAbsentFiles(t 
 func TestDiscoveredWorktreeSelectsSourceByHeadCommitThenMainCheckout(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	sibling := addNamedNestedWorktree(t, repository, siblingWorktreeBranch)
+	sibling := addWorktreeFrom(t, repository, siblingWorktreeBranch, "HEAD")
 	writeGeneratedSourceRange(t, sibling, sharedExtraSourceIndex, 1)
 	gitCommitAll(t, sibling, "add sibling source")
-	sameCommitTarget := addNestedWorktreeFrom(t, repository, sameCommitTargetBranch, siblingWorktreeBranch)
-	otherCommitTarget := addNestedWorktreeWithOwnCommit(t, repository, otherCommitTargetBranch)
+	sameCommitTarget := addWorktreeFrom(t, repository, sameCommitTargetBranch, siblingWorktreeBranch)
+	otherCommitTarget := addWorktreeWithOwnCommit(t, repository, otherCommitTargetBranch)
 	harness.indexInOrder(repository, sibling)
 
 	discoveredAtOtherCommit := harness.requireDiscoveredSource(otherCommitTarget, repository)
@@ -149,9 +141,9 @@ func TestDiscoveredWorktreeSelectsSourceByHeadCommitThenMainCheckout(t *testing.
 func TestDiscoveredWorktreeSelectsLatestIndexedSiblingWithoutIndexedMainCheckout(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	earlierIndexed := addNamedNestedWorktree(t, repository, earlierIndexedBranch)
-	laterIndexed := addNamedNestedWorktree(t, repository, laterIndexedBranch)
-	target := addNestedWorktreeWithOwnCommit(t, repository, otherCommitTargetBranch)
+	earlierIndexed := addWorktreeFrom(t, repository, earlierIndexedBranch, "HEAD")
+	laterIndexed := addWorktreeFrom(t, repository, laterIndexedBranch, "HEAD")
+	target := addWorktreeWithOwnCommit(t, repository, otherCommitTargetBranch)
 	harness.indexInOrder(earlierIndexed, laterIndexed)
 
 	discovered := harness.requireDiscoveredSource(target, laterIndexed)
@@ -178,10 +170,10 @@ func newRepositoryWithRevisedSiblingAndTarget(t *testing.T) (string, string, str
 	t.Helper()
 
 	repository := newSmallCommittedRepository(t)
-	sibling := addNamedNestedWorktree(t, repository, siblingWorktreeBranch)
+	sibling := addWorktreeFrom(t, repository, siblingWorktreeBranch, "HEAD")
 	rewriteGeneratedSourceRange(t, sibling, 0, revisedSourceCount)
 	gitCommitAll(t, sibling, "revise sources")
-	target := addNestedWorktreeFrom(t, repository, otherCommitTargetBranch, siblingWorktreeBranch)
+	target := addWorktreeFrom(t, repository, otherCommitTargetBranch, siblingWorktreeBranch)
 	writeGeneratedSourceRange(t, target, targetOnlySourceIndex, 1)
 	gitCommitAll(t, target, "add target source")
 	return repository, sibling, target
@@ -237,8 +229,8 @@ func TestDiscoveredWorktreeSelectsMainCheckoutWhenCandidateSnapshotsAreAbsent(t 
 func TestIndexRequestWithSourcePathReplacesDiscoveredSource(t *testing.T) {
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	sibling := addNamedNestedWorktree(t, repository, siblingWorktreeBranch)
-	target := addNestedWorktree(t, repository)
+	sibling := addWorktreeFrom(t, repository, siblingWorktreeBranch, "HEAD")
+	target := addWorktree(t, repository)
 	harness.indexInOrder(repository, sibling)
 	siblingCodebase, found := harness.codebaseAt(sibling)
 	if !found {
@@ -259,7 +251,7 @@ func TestIndexRequestWithSourcePathReplacesDiscoveredSource(t *testing.T) {
 func TestDiscoveredWorktreeRecordsNoSourceWhenIndexedSiblingUsesAnotherEmbeddingModel(t *testing.T) {
 	harness := newUnstartedHarness(t)
 	repository := newSmallCommittedRepository(t)
-	target := addNestedWorktree(t, repository)
+	target := addWorktree(t, repository)
 
 	harness.start(harnessOptions{offlineEmbeddingModel: offlinemodel.BGESmall}, true)
 	t.Cleanup(harness.teardown)

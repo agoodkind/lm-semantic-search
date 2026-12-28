@@ -34,7 +34,7 @@ func buildMCPCommand(t *testing.T) string {
 func gitHeadCommit(t *testing.T, repository string) string {
 	t.Helper()
 
-	command := exec.CommandContext(context.Background(), "git", "-C", repository, "rev-parse", "HEAD")
+	command := fixtureGit(t, repository, "rev-parse", "HEAD")
 	output, err := command.Output()
 	if err != nil {
 		t.Fatalf("The git rev-parse HEAD command in repository %s failed with error %v.", repository, err)
@@ -54,7 +54,7 @@ func TestMCPIndexCodebaseRecordsSourcePathAndStartingCommit(t *testing.T) {
 	binaryPath := buildMCPCommand(t)
 	harness := newHarness(t)
 	repository := newSmallCommittedRepository(t)
-	worktree := addNestedWorktree(t, repository)
+	worktree := addWorktree(t, repository)
 	startingCommit := gitHeadCommit(t, repository)
 
 	mcpClient, err := client.NewStdioMCPClient(binaryPath, nil)

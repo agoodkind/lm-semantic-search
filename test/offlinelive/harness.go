@@ -85,7 +85,7 @@ type harnessOptions struct {
 	// syncIntervalMS repeats the background sweep at this interval after its
 	// first pass. Zero keeps the default, which no test outlasts, so the test
 	// sees exactly one pass.
-	syncIntervalMS int
+	syncIntervalMS        int
 	offlineEmbeddingModel string
 }
 
@@ -768,23 +768,33 @@ func goSafe(ctx context.Context, panicMessage string, run func()) {
 	}()
 }
 
-// gitRun runs the real git binary in directory. The author and committer are
-// set here so a host with no git identity can still commit the fixture.
-func gitRun(t *testing.T, directory string, arguments ...string) {
+// Only fixture Git commands use this environment. Host hooks and repository
+// settings must not affect temporary repositories.
+func fixtureGit(t *testing.T, directory string, arguments ...string) *exec.Cmd {
 	t.Helper()
 
 	command := exec.CommandContext(
-		context.Background(),
+		t.Context(),
 		"git",
 		append([]string{"-C", directory}, arguments...)...,
 	)
-	command.Env = append(
-		os.Environ(),
+	command.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_ATTR_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=offline-live",
 		"GIT_AUTHOR_EMAIL=offline-live@example.invalid",
 		"GIT_COMMITTER_NAME=offline-live",
 		"GIT_COMMITTER_EMAIL=offline-live@example.invalid",
-	)
+	}
+	return command
+}
+
+func gitRun(t *testing.T, directory string, arguments ...string) {
+	t.Helper()
+
+	command := fixtureGit(t, directory, arguments...)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s in %s: %v\n%s", strings.Join(arguments, " "), directory, err, output)
