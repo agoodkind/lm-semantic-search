@@ -79,7 +79,7 @@ func TestStatusCounterBlockRendersAbsentAndGroupedValues(t *testing.T) {
 			testField("embed", "embed_vectors_total", "vectors", Int(3946)),
 		},
 	}
-	body := statusCounterBlock(snapshot, nil, 100)
+	body := strings.Join(new(columns).counters(snapshot, nil, 100), "\n")
 
 	for _, want := range []string{"null", `""`, "3,946", "vectors"} {
 		if !strings.Contains(body, want) {
@@ -102,7 +102,7 @@ func TestStatusCounterBlockReportsTheChange(t *testing.T) {
 	}
 	previous := map[string]int64{"embed_vectors_total": 3874, "num_goroutine": 35}
 
-	body := statusCounterBlock(snapshot, previous, 100)
+	body := strings.Join(new(columns).counters(snapshot, previous, 100), "\n")
 	if !strings.Contains(body, "+72") {
 		t.Fatalf("rising counter did not report its change:\n%s", body)
 	}
@@ -139,7 +139,7 @@ func TestStatusActivityRowNamesTheAbsentJob(t *testing.T) {
 		testField("", "source", "", Text("watcher")),
 		testField("", "pending_paths", "paths", Int(8)),
 	}
-	body := strings.Join(statusActivityRow(1, row, 100), "\n")
+	body := strings.Join(new(columns).activityRow(1, row, 100), "\n")
 
 	for _, want := range []string{"[1] job_id=null", "source=watcher", "pending_paths=8"} {
 		if !strings.Contains(body, want) {
@@ -301,7 +301,7 @@ func TestViewFitsTheTerminalHeight(t *testing.T) {
 func TestStatusActivityRowSurvivesAnEmptyRow(t *testing.T) {
 	t.Parallel()
 
-	lines := statusActivityRow(0, nil, 100)
+	lines := new(columns).activityRow(0, nil, 100)
 	if len(lines) != 1 {
 		t.Fatalf("lines = %d, want 1 for a row with no fields: %v", len(lines), lines)
 	}
@@ -316,7 +316,7 @@ func TestStatusActivityRowSurvivesAnEmptyRow(t *testing.T) {
 func TestStatusCounterBlockSurvivesAnEmptyReply(t *testing.T) {
 	t.Parallel()
 
-	if body := statusCounterBlock(Snapshot{}, nil, 100); body != "" {
+	if body := strings.Join(new(columns).counters(Snapshot{}, nil, 100), "\n"); body != "" {
 		t.Fatalf("empty snapshot rendered %q, want empty", body)
 	}
 }
