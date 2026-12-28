@@ -14,6 +14,21 @@ CLI_CMD := ./cmd/$(CLI_BINARY)
 MCP_BINARY := lm-semantic-search-mcp
 MCP_CMD := ./cmd/$(MCP_BINARY)
 
+INSTALL_DIR ?= $(or $(XDG_BIN_HOME),$(HOME)/.local/bin)
+override INSTALL_TARGETS := install deploy
+
+# Check the destination before bootstrap downloads build tools.
+ifneq ($(filter $(INSTALL_TARGETS),$(MAKECMDGOALS)),)
+    override install_check := $(shell bash ./install.sh --check-development \
+        "$(INSTALL_DIR)" \
+        "$(origin SWITCH_TO_DEVELOPMENT)" \
+        '$(subst ','"'"',$(value SWITCH_TO_DEVELOPMENT))')
+
+    ifneq ($(install_check),allowed)
+        $(error Installation refused)
+    endif
+endif
+
 # make install builds and installs the daemon plus both client binaries.
 INSTALL_BINS := $(BINARY):$(CMD) $(CLI_BINARY):$(CLI_CMD) $(MCP_BINARY):$(MCP_CMD)
 RELEASE_BINS := $(INSTALL_BINS)
@@ -111,6 +126,9 @@ go-mk-cgo-dep-tokenizers:
 # at parse time and -includes them. Update path: edit go-makefile/bootstrap.mk,
 # then refresh consumer copies (one-off cp; not enshrined as infrastructure).
 include bootstrap.mk
+
+# Distinguish local builds from releases even at a release tag.
+GO_BUILD_LDFLAGS += -X $(GKLOG_VPKG).Version=dev-$(GIT_VERSION)
 
 build install release: | daemon-entitlements-signer
 

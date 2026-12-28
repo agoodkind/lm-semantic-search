@@ -28,9 +28,6 @@ const (
 	// finds a release newer than the stamped CLI.
 	oldReleaseVersion = "202601010000-1-0000000"
 
-	oldMCPContent    = "installed mcp before the update\n"
-	oldDaemonContent = "installed daemon before the update\n"
-
 	githubAPIBaseURL       = "https://api.github.com"
 	updateAPIBaseURLEnv    = "LM_SEMANTIC_SEARCH_UPDATE_API_BASE_URL"
 	releaseListPath        = "/repos/agoodkind/lm-semantic-search/releases"
@@ -43,6 +40,16 @@ const (
 )
 
 var releaseBinaries = []string{cliBinary, mcpBinary, daemonBinary}
+
+func oldReleaseFixture(t *testing.T) []byte {
+	t.Helper()
+	t.Setenv("TEST_VERSION", oldReleaseVersion)
+	content, err := os.ReadFile("../../internal/updateopts/testdata/installed.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
 
 // updateApplyDirectory is a temporary install directory holding a CLI stamped
 // with an old release version and placeholder MCP and daemon files. Running
@@ -83,8 +90,9 @@ func newUpdateApplyDirectory(t *testing.T, withONNXRuntime bool) updateApplyDire
 	if err != nil {
 		t.Fatalf("read stamped CLI: %v", err)
 	}
-	writeFile(t, filepath.Join(installDir, mcpBinary), []byte(oldMCPContent))
-	writeFile(t, filepath.Join(installDir, daemonBinary), []byte(oldDaemonContent))
+	previous := oldReleaseFixture(t)
+	writeFile(t, filepath.Join(installDir, mcpBinary), previous)
+	writeFile(t, filepath.Join(installDir, daemonBinary), previous)
 
 	if withONNXRuntime {
 		archive, err := onnxruntimedist.ArchiveFor(runtime.GOOS, runtime.GOARCH)
@@ -187,8 +195,9 @@ func TestUpdateApplyLeavesAllBinariesWhenDaemonCandidateFails(t *testing.T) {
 	}
 	proxy.assertReleaseVerifiedThroughProxy(t)
 	assertFileContent(t, directory.cliPath, directory.cliBytes)
-	assertFileContent(t, filepath.Join(directory.installDir, mcpBinary), []byte(oldMCPContent))
-	assertFileContent(t, filepath.Join(directory.installDir, daemonBinary), []byte(oldDaemonContent))
+	previous := oldReleaseFixture(t)
+	assertFileContent(t, filepath.Join(directory.installDir, mcpBinary), previous)
+	assertFileContent(t, filepath.Join(directory.installDir, daemonBinary), previous)
 	assertNoHiddenUpdateFiles(t, directory.installDir)
 }
 

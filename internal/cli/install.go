@@ -16,6 +16,7 @@ func newInstallCmd() *cobra.Command {
 	var binDir string
 	var releaseVersion string
 	var noService bool
+	var switchToRelease bool
 	install := &cobra.Command{
 		Use:   "install",
 		Short: "Install the daemon, MCP adapter, ONNX Runtime, lms alias, and daemon service",
@@ -40,6 +41,12 @@ func newInstallCmd() *cobra.Command {
 			if releaseVersion == "" {
 				if runningTag, isRelease := updateopts.RunningReleaseTag(); isRelease {
 					releaseVersion = runningTag
+				}
+			}
+
+			if !switchToRelease {
+				if err := updateopts.CheckReleaseInstall(commandContext(cmd), binDir); err != nil {
+					return fmt.Errorf("check installation: %w", err)
 				}
 			}
 
@@ -73,6 +80,12 @@ func newInstallCmd() *cobra.Command {
 		"skip launchd/systemd user service setup",
 	)
 	install.Flags().BoolVar(&noService, "bin-only", false, "alias for --no-service")
+	install.Flags().BoolVar(
+		&switchToRelease,
+		"switch-to-release",
+		false,
+		"replace a development or unknown build with an official release",
+	)
 	install.Flags().StringVar(
 		&releaseVersion,
 		"version",
