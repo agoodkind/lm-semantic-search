@@ -18,6 +18,7 @@ int lms_onnx_runtime_info(char *path_buffer, char *version_buffer);
 
 lms_onnx_session *lms_onnx_session_create(
     const char *model_path,
+    int intra_op_threads,
     char *error_buffer
 );
 
@@ -29,6 +30,7 @@ int lms_onnx_run(
     const int64_t *attention_mask,
     const int64_t *token_type_ids,
     int use_token_type_ids,
+    size_t batch_size,
     size_t token_count,
     size_t embedding_dimension,
     float *output,
