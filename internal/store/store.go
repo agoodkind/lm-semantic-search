@@ -3,13 +3,16 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 
+	"goodkind.io/lm-semantic-search/activity"
 	"goodkind.io/lm-semantic-search/internal/model"
 )
 
@@ -275,7 +278,8 @@ func appendJobEvent(path string, event model.JobEvent, sync bool) error {
 		return fmt.Errorf("open jobs journal %s: %w", path, err)
 	}
 
-	encoder := json.NewEncoder(file)
+	var record bytes.Buffer
+	encoder := json.NewEncoder(io.MultiWriter(file, &record))
 	if err := encoder.Encode(event); err != nil {
 		slog.Error("append jobs journal failed", "path", path, "err", err)
 		encodeErr := fmt.Errorf("append jobs journal %s: %w", path, err)
@@ -307,6 +311,13 @@ func appendJobEvent(path string, event model.JobEvent, sync bool) error {
 		if err := syncFileDirectory(filepath.Dir(path), "jobs journal"); err != nil {
 			return err
 		}
+	}
+
+	// The journal already committed this transition. Retrying it would
+	// duplicate the job event if only the activity write failed.
+	raw := bytes.TrimSuffix(record.Bytes(), []byte("\n"))
+	if err := activity.Append(filepath.Dir(path), event.OccurredAt, raw); err != nil {
+		slog.Error("append job activity failed", "job_id", event.Job.ID, "err", err)
 	}
 
 	return nil

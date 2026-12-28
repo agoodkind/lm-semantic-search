@@ -106,7 +106,7 @@ func TestEachIncrementMovesExactlyItsCounter(t *testing.T) {
 		{"ConvergeUpsert", ConvergeUpsert, "ConvergeUpsertTotal", 1},
 		{"ConvergeRemove", ConvergeRemove, "ConvergeRemoveTotal", 1},
 		{"ConvergeCopyChunks", ConvergeCopyChunks, "ConvergeCopyChunksTotal", 1},
-		{"SyncSkippedInflight", SyncSkippedInflight, "SyncSkippedInflightTotal", 1},
+		{"SyncSkippedInflight", func() { SyncSkippedInflight() }, "SyncSkippedInflightTotal", 1},
 		{"JobCompleted", JobCompleted, "JobsCompletedTotal", 1},
 		{"JobFailed", JobFailed, "JobsFailedTotal", 1},
 		{"JobCancelled", JobCancelled, "JobsCancelledTotal", 1},

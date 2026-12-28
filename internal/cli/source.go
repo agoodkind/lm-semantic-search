@@ -18,6 +18,12 @@ func newStatusSource(options cliOptions) statusdisplay.Source {
 
 		snapshot := render.StatusSnapshot(reply)
 		snapshot.Notices = statusNotices(reply, snapshot)
+		if root := reply.GetStateRoot(); root != "" {
+			snapshot.History = statusdisplay.History(root, reply.GetReadAt().AsTime(), 0)
+		} else {
+			snapshot.Details = append(snapshot.Details, historyUnavailable)
+			snapshot.Notices = append(snapshot.Notices, historyUnavailable)
+		}
 
 		return snapshot, nil
 	}

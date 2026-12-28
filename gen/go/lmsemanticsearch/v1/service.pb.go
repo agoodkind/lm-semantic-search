@@ -4406,8 +4406,10 @@ type GetStatusResponse struct {
 	DisplayText    string                 `protobuf:"bytes,5,opt,name=display_text,json=displayText,proto3" json:"display_text,omitempty"`
 	ActivitySource *ActivitySourceStatus  `protobuf:"bytes,6,opt,name=activity_source,json=activitySource,proto3" json:"activity_source,omitempty"`
 	Maintenance    *MaintenanceStatus     `protobuf:"bytes,7,opt,name=maintenance,proto3" json:"maintenance,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Local clients read activity from this daemon's state directory.
+	StateRoot     *string `protobuf:"bytes,8,opt,name=state_root,json=stateRoot,proto3,oneof" json:"state_root,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetStatusResponse) Reset() {
@@ -4487,6 +4489,13 @@ func (x *GetStatusResponse) GetMaintenance() *MaintenanceStatus {
 		return x.Maintenance
 	}
 	return nil
+}
+
+func (x *GetStatusResponse) GetStateRoot() string {
+	if x != nil && x.StateRoot != nil {
+		return *x.StateRoot
+	}
+	return ""
 }
 
 type ModelDownloadProgress struct {
@@ -4903,7 +4912,7 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\x11thermal_available\x18\x02 \x01(\bR\x10thermalAvailable\x12%\n" +
 	"\x0ethermal_unsafe\x18\x03 \x01(\bR\rthermalUnsafe\x12H\n" +
 	"\finput_reason\x18\x04 \x01(\x0e2%.lmsemanticsearch.v1.SchedulingReasonR\vinputReason\x12L\n" +
-	"\x0ethermal_reason\x18\x05 \x01(\x0e2%.lmsemanticsearch.v1.SchedulingReasonR\rthermalReason\"\xbb\x03\n" +
+	"\x0ethermal_reason\x18\x05 \x01(\x0e2%.lmsemanticsearch.v1.SchedulingReasonR\rthermalReason\"\xee\x03\n" +
 	"\x11GetStatusResponse\x123\n" +
 	"\aread_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12;\n" +
 	"\x06daemon\x18\x02 \x01(\v2#.lmsemanticsearch.v1.DaemonIdentityR\x06daemon\x125\n" +
@@ -4911,7 +4920,10 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\bactivity\x18\x04 \x03(\v2 .lmsemanticsearch.v1.ActivityRowR\bactivity\x12!\n" +
 	"\fdisplay_text\x18\x05 \x01(\tR\vdisplayText\x12R\n" +
 	"\x0factivity_source\x18\x06 \x01(\v2).lmsemanticsearch.v1.ActivitySourceStatusR\x0eactivitySource\x12H\n" +
-	"\vmaintenance\x18\a \x01(\v2&.lmsemanticsearch.v1.MaintenanceStatusR\vmaintenance\"\x94\x01\n" +
+	"\vmaintenance\x18\a \x01(\v2&.lmsemanticsearch.v1.MaintenanceStatusR\vmaintenance\x12\"\n" +
+	"\n" +
+	"state_root\x18\b \x01(\tH\x00R\tstateRoot\x88\x01\x01B\r\n" +
+	"\v_state_root\"\x94\x01\n" +
 	"\x15ModelDownloadProgress\x12\x1a\n" +
 	"\bartifact\x18\x01 \x01(\tR\bartifact\x12)\n" +
 	"\x10downloaded_bytes\x18\x02 \x01(\x03R\x0fdownloadedBytes\x12$\n" +
@@ -5167,6 +5179,7 @@ func file_lmsemanticsearch_v1_service_proto_init() {
 		(*Metric_BoolValue)(nil),
 		(*Metric_StringValue)(nil),
 	}
+	file_lmsemanticsearch_v1_service_proto_msgTypes[55].OneofWrappers = []any{}
 	file_lmsemanticsearch_v1_service_proto_msgTypes[56].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

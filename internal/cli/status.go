@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +19,10 @@ import (
 	statusdisplay "goodkind.io/lm-semantic-search/status"
 )
 
-const statusCommandName = "status"
+const (
+	statusCommandName  = "status"
+	historyUnavailable = "The daemon did not report its history directory. Update the daemon to read events."
+)
 
 var (
 	errSinceNotPositive = errors.New("--since must be positive")
@@ -34,13 +36,14 @@ func newStatusCmd(options *rootOptions) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   statusCommandName,
-		Short: "Show what the daemon is doing and what its counters read",
+		Short: "Show daemon counters, active work and retained events",
 		Long: strings.Join(
 			[]string{
-				"Show what the daemon is doing and what its counters read.",
+				"Show daemon counters, active work and retained events.",
 				"",
 				"On a terminal this refreshes in place and shows the change since the",
-				"previous read. Piped or under --json it prints one snapshot and exits.",
+				"previous read. Use the arrow keys to scroll. Home restores the first",
+				"column. A pipe or --json prints one snapshot and exits.",
 				"",
 				"Counter names are the daemon's own, so a name here greps the daemon log.",
 			},
@@ -78,15 +81,23 @@ func newStatusCmd(options *rootOptions) *cobra.Command {
 				)
 			}
 
-			return callAndPrint(
-				cliOpts,
-				func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-					protoMessage,
-					error,
-				) {
-					return client.GetStatus(ctx, &pb.GetStatusRequest{})
-				},
-			)
+			reply, err := fetchStatusResponse(cliOpts)
+			if err != nil {
+				return err
+			}
+
+			if cliOpts.outputMode != response.ModeJSON {
+				return printResponse(cliOpts, reply)
+			}
+
+			output, err := response.FormatProto(cliOpts.outputMode, reply)
+			if err != nil {
+				slog.Error("format status failed", "err", err)
+
+				return fmt.Errorf("format status: %w", err)
+			}
+
+			return writeStatusEvents(reply, output, true, 0)
 		},
 	}
 	cmd.Flags().BoolVar(&once, "once", false, "print one snapshot even on a terminal")
@@ -102,15 +113,7 @@ func newStatusCmd(options *rootOptions) *cobra.Command {
 }
 
 func runHistoricalStatus(options cliOptions, since time.Duration) error {
-	status, err := callDaemon(
-		options,
-		func(ctx context.Context, client pb.SemanticSearchDaemonServiceClient) (
-			*pb.GetStatusResponse,
-			error,
-		) {
-			return client.GetStatus(ctx, &pb.GetStatusRequest{})
-		},
-	)
+	status, err := fetchStatusResponse(options)
 	if err != nil {
 		return err
 	}
@@ -141,9 +144,35 @@ func runHistoricalStatus(options cliOptions, since time.Duration) error {
 		return err
 	}
 
+	if options.outputMode != response.ModeSingleLine {
+		return writeStatusEvents(status, output, options.outputMode == response.ModeJSON, since)
+	}
+
 	_, err = fmt.Fprintln(os.Stdout, output)
 	if err != nil {
 		return fmt.Errorf("write historical status: %w", err)
+	}
+
+	return nil
+}
+
+func writeStatusEvents(
+	reply *pb.GetStatusResponse,
+	output string,
+	jsonMode bool,
+	since time.Duration,
+) error {
+	var source statusdisplay.PageSource
+	if root := reply.GetStateRoot(); root != "" {
+		source = statusdisplay.History(root, reply.GetReadAt().AsTime(), since)
+	} else {
+		slog.Warn(historyUnavailable)
+	}
+
+	if err := statusdisplay.WriteReport(os.Stdout, []byte(output), jsonMode, source); err != nil {
+		slog.Error("write status report failed", "err", err)
+
+		return fmt.Errorf("write status report: %w", err)
 	}
 
 	return nil

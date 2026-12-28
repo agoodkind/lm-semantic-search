@@ -649,6 +649,8 @@ message GetStatusResponse {
   string display_text = 5;
   ActivitySourceStatus activity_source = 6;
   MaintenanceStatus maintenance = 7;
+  // Local clients read activity from this daemon's state directory.
+  optional string state_root = 8;
 }
 
 message ModelDownloadProgress {
