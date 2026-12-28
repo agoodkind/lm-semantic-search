@@ -26,6 +26,8 @@ type collection struct {
 	mutex      sync.RWMutex
 	rows       []row
 	reuseRows  map[string]int
+	keys       *rowKeys
+	staging    bool
 	index      *vectorindex.Index
 	dimensions int
 	loaded     bool
@@ -39,6 +41,8 @@ func newCollection(name string, path string) *collection {
 		mutex:      sync.RWMutex{},
 		rows:       nil,
 		reuseRows:  nil,
+		keys:       nil,
+		staging:    false,
 		index:      nil,
 		dimensions: 0,
 		loaded:     false,
@@ -198,6 +202,16 @@ func (stored *collection) mutate(
 		return nil
 	}
 
+	// A first build requests removal of each incoming path, even when
+	// the collection does not contain that path yet.
+	if stored.exists && len(stored.rows) > 0 && stored.canAppendLocked(removal, added) {
+		if len(added) == 0 {
+			return nil
+		}
+
+		return stored.appendLocked(added)
+	}
+
 	kept, _ := removeRows(stored.rows, removal)
 
 	addedIDs := make(map[string]struct{}, len(added))
@@ -270,6 +284,7 @@ func (stored *collection) drop() error {
 
 	stored.rows = nil
 	stored.reuseRows = nil
+	stored.keys = nil
 	stored.dimensions = 0
 	stored.loaded = true
 	stored.exists = false
@@ -534,6 +549,7 @@ func (stored *collection) persistLocked(rows []row) error {
 
 	stored.rows = rewritten
 	stored.reuseRows = buildReuseRowIndex(rewritten)
+	stored.keys = nil
 	stored.index = vectorIndex
 	stored.dimensions = dimensions
 	stored.exists = true

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"goodkind.io/lm-semantic-search/internal/semantic"
 	"goodkind.io/lm-semantic-search/internal/vectorindex"
 )
 
@@ -15,17 +16,66 @@ import (
 // An interruption between those writes can produce mismatched rows and labels.
 var errIndexRowsMismatch = errors.New("local vector index does not match the row file")
 
-// Lock stored.mutex before calling appendLocked.
-func (stored *collection) appendLocked(added []row) error {
-	labels := make(map[uint64]string, len(stored.rows)+len(added))
-	for _, existing := range stored.rows {
-		labels[existing.Label] = existing.ID
+// Keep the keys between appends so each new file costs one lookup per
+// path and chunk. A full rewrite invalidates these maps.
+type rowKeys struct {
+	paths  map[string]struct{}
+	ids    map[string]struct{}
+	labels map[uint64]string
+}
+
+func (keys *rowKeys) add(candidate row) {
+	keys.paths[candidate.RelativePath] = struct{}{}
+	keys.ids[candidate.ID] = struct{}{}
+	keys.labels[candidate.Label] = candidate.ID
+}
+
+func (stored *collection) keysLocked() *rowKeys {
+	if stored.keys == nil {
+		stored.keys = &rowKeys{
+			paths:  make(map[string]struct{}),
+			ids:    make(map[string]struct{}, len(stored.rows)),
+			labels: make(map[uint64]string, len(stored.rows)),
+		}
+
+		for _, existing := range stored.rows {
+			stored.keys.add(existing)
+		}
 	}
 
+	return stored.keys
+}
+
+func (stored *collection) canAppendLocked(removal semantic.Removal, added []row) bool {
+	if len(removal.ItemIDs) > 0 {
+		return false
+	}
+
+	keys := stored.keysLocked()
+
+	for _, path := range removal.Paths {
+		if _, found := keys.paths[path]; found {
+			return false
+		}
+	}
+
+	for _, candidate := range added {
+		if _, found := keys.ids[candidate.ID]; found {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Lock stored.mutex before calling appendLocked.
+func (stored *collection) appendLocked(added []row) error {
+	keys := stored.keysLocked()
 	appended := cloneRows(added)
+
 	for index := range appended {
-		appended[index].Label = labelForRowID(appended[index].ID, labels)
-		labels[appended[index].Label] = appended[index].ID
+		appended[index].Label = labelForRowID(appended[index].ID, keys.labels)
+		keys.add(appended[index])
 	}
 
 	for _, candidate := range appended {
@@ -50,9 +100,13 @@ func (stored *collection) appendLocked(added []row) error {
 		return err
 	}
 
-	if err := saveIndexFile(stored.path, stored); err != nil {
-		stored.discardLoadedLocked()
-		return err
+	// Staging syncs the vectors above and saves the graph at promotion.
+	// After an interruption, loadLocked rebuilds the graph from those vectors.
+	if !stored.staging {
+		if err := saveIndexFile(stored.path, stored); err != nil {
+			stored.discardLoadedLocked()
+			return err
+		}
 	}
 
 	for _, candidate := range appended {
@@ -73,6 +127,7 @@ func (stored *collection) discardLoadedLocked() {
 
 	stored.rows = nil
 	stored.reuseRows = nil
+	stored.keys = nil
 	stored.loaded = false
 }
 
