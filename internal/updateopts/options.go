@@ -24,7 +24,7 @@ const (
 
 	updateStateFileName = "update-state.json"
 	updateCacheDirName  = "update-cache"
-	updateAPIBaseURLEnv = "LM_SEMANTIC_SEARCH_UPDATE_API_BASE_URL"
+	updateWebBaseURLEnv = "LM_SEMANTIC_SEARCH_UPDATE_WEB_BASE_URL"
 )
 
 var binaryApplyOrder = []string{cliBinary, mcpBinary, daemonBinary}
@@ -124,39 +124,19 @@ func CheckOptions(overrides Overrides) (selfupdate.Options, error) {
 	return selfupdate.Options{}, fmt.Errorf("daemon update options unavailable")
 }
 
-// NetworkCheckOptions returns CheckOptions with the resolved GitHub token set,
-// for a check that queries the release API.
-func NetworkCheckOptions(ctx context.Context, overrides Overrides) (selfupdate.Options, error) {
-	option, err := CheckOptions(overrides)
-	if err != nil {
-		return selfupdate.Options{}, err
-	}
-
-	option.Config.AuthToken = resolveGitHubToken(ctx, overrides.Log)
-
-	return option, nil
+// NetworkCheckOptions returns CheckOptions for a network release check.
+func NetworkCheckOptions(_ context.Context, overrides Overrides) (selfupdate.Options, error) {
+	return CheckOptions(overrides)
 }
 
-// NetworkOptionsForInstallDir returns OptionsForInstallDir with the resolved
-// GitHub token set on every binary, for an install that queries the release
-// API.
+// NetworkOptionsForInstallDir returns OptionsForInstallDir for a network
+// install into installDir.
 func NetworkOptionsForInstallDir(
-	ctx context.Context,
+	_ context.Context,
 	installDir string,
 	overrides Overrides,
 ) ([]selfupdate.Options, error) {
-	options, err := OptionsForInstallDir(installDir, overrides)
-	if err != nil {
-		return nil, err
-	}
-
-	authToken := resolveGitHubToken(ctx, overrides.Log)
-
-	for index := range options {
-		options[index].Config.AuthToken = authToken
-	}
-
-	return options, nil
+	return OptionsForInstallDir(installDir, overrides)
 }
 
 // StatePath returns the shared update state path.
@@ -188,12 +168,6 @@ func ApplyAll(ctx context.Context, overrides Overrides) (ApplyAllResult, error) 
 		if err := CheckReleaseInstall(ctx, filepath.Dir(options[0].InstallPath)); err != nil {
 			return ApplyAllResult{}, err
 		}
-	}
-
-	authToken := resolveGitHubToken(ctx, overrides.Log)
-
-	for index := range options {
-		options[index].Config.AuthToken = authToken
 	}
 
 	result := ApplyAllResult{
@@ -245,8 +219,10 @@ func configForBinary(binary string) selfupdate.Config {
 		Interval:          24 * time.Hour,
 		SignerWorkflowURI: "",
 		APIBaseURL:        "",
-		APIBaseURLEnv:     updateAPIBaseURLEnv,
+		APIBaseURLEnv:     "",
 		AuthToken:         "",
+		WebBaseURL:        "",
+		WebBaseURLEnv:     updateWebBaseURLEnv,
 		ValidateArgs:      []string{"version"},
 		ValidateMatch:     "version:",
 		ValidateEnv:       nil,

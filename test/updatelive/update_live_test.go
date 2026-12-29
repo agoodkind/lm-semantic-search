@@ -35,8 +35,8 @@ const (
 	stampedVersion      = "202609290000-1-0123abc"
 	stampedCommit       = "0123abc"
 	stampedBuildTime    = "2026-09-29T00:00:00Z"
-	updateAPIBaseURLEnv = "LM_SEMANTIC_SEARCH_UPDATE_API_BASE_URL"
-	releaseListPath     = "/repos/agoodkind/lm-semantic-search/releases"
+	updateWebBaseURLEnv = "LM_SEMANTIC_SEARCH_UPDATE_WEB_BASE_URL"
+	releaseFeedPath     = "/agoodkind/lm-semantic-search/releases.atom"
 
 	localBuildDisabledLog = "update scheduler disabled; binary is not a release artifact"
 	sandboxDisabledLog    = "update scheduler disabled; sandbox daemon"
@@ -125,8 +125,8 @@ func startReleaseAPIServer(t *testing.T) *releaseAPIServer {
 		api.mutex.Lock()
 		api.paths = append(api.paths, request.URL.Path)
 		api.mutex.Unlock()
-		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte("[]"))
+		writer.Header().Set("Content-Type", "application/atom+xml")
+		_, _ = writer.Write([]byte("<feed></feed>"))
 	}))
 	t.Cleanup(api.server.Close)
 	return api
@@ -140,7 +140,7 @@ func (api *releaseAPIServer) requestPaths() []string {
 
 func (api *releaseAPIServer) receivedReleaseListRequest() bool {
 	for _, path := range api.requestPaths() {
-		if strings.HasPrefix(path, releaseListPath) {
+		if strings.HasPrefix(path, releaseFeedPath) {
 			return true
 		}
 	}
@@ -177,7 +177,7 @@ func startDaemon(t *testing.T, binaryPath string, mode daemonMode, api *releaseA
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 
 	environment := append(os.Environ(),
-		updateAPIBaseURLEnv+"="+api.server.URL,
+		updateWebBaseURLEnv+"="+api.server.URL,
 		"CLAUDE_CONTEXT_BACKGROUND_SYNC=false",
 		"CLAUDE_CONTEXT_FILE_WATCHER=false",
 		"CLAUDE_CONTEXT_RESUME_ON_BOOT=false",

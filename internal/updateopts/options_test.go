@@ -106,8 +106,8 @@ func TestOptionsForInstallDirBuildsSharedStateOptionsInApplyOrder(t *testing.T) 
 }
 
 // TestApplyAllLogsApplyFailuresWithOperationLogger runs ApplyAll against a
-// local release API that answers the release query with HTTP 500. ApplyAll
-// must return the error and write the failure to the operation logger.
+// local release feed that answers with HTTP 500. ApplyAll must return the
+// error and write the failure to the operation logger.
 func TestApplyAllLogsApplyFailuresWithOperationLogger(t *testing.T) {
 	server := httptest.NewServer(
 		http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -115,7 +115,7 @@ func TestApplyAllLogsApplyFailuresWithOperationLogger(t *testing.T) {
 		}),
 	)
 	t.Cleanup(server.Close)
-	t.Setenv(updateAPIBaseURLEnv, server.URL)
+	t.Setenv(updateWebBaseURLEnv, server.URL)
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("PATH", t.TempDir())
