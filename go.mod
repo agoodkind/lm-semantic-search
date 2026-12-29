@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	charm.land/bubbletea/v2 v2.4.1
 	charm.land/lipgloss/v2 v2.1.1
+	github.com/charmbracelet/x/ansi v0.12.2
 	github.com/coder/hnsw v0.6.1
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/daulet/tokenizers v1.27.0
@@ -19,7 +20,7 @@ require (
 	github.com/milvus-io/milvus-proto/go-api/v3 v3.0.8
 	github.com/milvus-io/milvus/client/v3 v3.0.1
 	github.com/milvus-io/milvus/pkg/v3 v3.0.7
-	github.com/openai/openai-go/v4 v4.13.0
+	github.com/openai/openai-go/v4 v4.16.1
 	github.com/rjeczalik/notify v0.9.3
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/mod v0.44.0
@@ -37,12 +38,11 @@ require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/RoaringBitmap/roaring/v2 v2.33.3 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
-	github.com/bits-and-blooms/bitset v1.30.0 // indirect
+	github.com/bits-and-blooms/bitset v1.30.1 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
-	github.com/charmbracelet/x/ansi v0.12.0 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
 	github.com/charmbracelet/x/windows v0.2.2 // indirect
@@ -92,9 +92,9 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
-	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
+	github.com/lucasb-eyer/go-colorful v1.5.0 // indirect
 	github.com/mattn/go-pointer v0.0.1 // indirect
-	github.com/mattn/go-runewidth v0.0.32 // indirect
+	github.com/mattn/go-runewidth v0.0.34 // indirect
 	github.com/mschoch/smat v0.2.0 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/oklog/ulid/v2 v2.1.2 // indirect

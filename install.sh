@@ -8,6 +8,48 @@ CLI_BINARY="lm-semantic-search"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 HOSTED_ARGS=()
 INSTALL_ARGS=()
+SWITCH_TO_RELEASE=0
+
+# The hosted installer replaces the CLI before the CLI installs its siblings.
+# Check all three destinations first, including partial installations.
+check_installation() {
+    local directory="$1" target="$2" binary output kind
+    local tag='([0-9]{12}-[[:alnum:]]+-[[:xdigit:]]{7,40}|v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)'
+    for binary in "$directory/$CLI_BINARY" "$directory/$CLI_BINARY-daemon" "$directory/$CLI_BINARY-mcp"; do
+        if [[ ! -e "$binary" && ! -L "$binary" ]]; then
+            continue
+        fi
+        kind=unknown
+        if [[ -f "$binary" && -x "$binary" ]] && output=$("$binary" version </dev/null); then
+            if [[ "$output" =~ ^version:[[:space:]]+${tag}[[:space:]] ]]; then
+                kind=release
+            elif [[ "$output" =~ ^version:[[:space:]]+(dev(-[^[:space:]]+)?|$tag(-[0-9]+-g[[:xdigit:]]+(-dirty)?|-dirty))[[:space:]] ]]; then
+                kind=development
+            fi
+        fi
+        if [[ "$kind" == "$target" ]]; then
+            continue
+        fi
+        printf 'Refusing to replace the %s build at %s with a %s build.\n' "$kind" "$binary" "$target" >&2
+        if [[ "$target" == development ]]; then
+            printf '%s\n' 'Run lms update apply for release updates or ./install.sh to reinstall.' \
+                'Test locally with make build and ./dist/lm-semantic-search-daemon sandbox.' \
+                'To switch intentionally, run make deploy SWITCH_TO_DEVELOPMENT=1.' >&2
+        else
+            printf '%s\n' 'Run make deploy to update a development build.' \
+                'Add --switch-to-release only to switch intentionally.' >&2
+        fi
+        exit 2
+    done
+}
+
+if [[ "${1:-}" == --check-development ]]; then
+    if [[ "${3:-}" != "command line" || "${4:-}" != 1 ]]; then
+        check_installation "${2:?provide the install directory}" development
+    fi
+    printf 'allowed\n'
+    exit 0
+fi
 
 usage() {
     cat <<'USAGE'
@@ -22,6 +64,7 @@ Usage:
   ./install.sh [flags]
 
 Flags:
+  --switch-to-release   explicitly replace a development build with a release
   --bin-dir PATH         install dir (default: $XDG_BIN_HOME or $HOME/.local/bin)
   --no-service          skip launchd/systemd user service setup
   --bin-only            compatibility alias for --no-service
@@ -53,6 +96,9 @@ need() {
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --switch-to-release)
+                SWITCH_TO_RELEASE=1
+                ;;
             --bin-dir)
                 shift
                 if [[ $# -eq 0 ]]; then
@@ -99,6 +145,9 @@ cli_supports_install() {
     if [[ "$help_output" != *"$CLI_BINARY install [flags]"* ]]; then
         return 1
     fi
+    if [[ "$SWITCH_TO_RELEASE" == 1 && "$help_output" == *"--switch-to-release"* ]]; then
+        INSTALL_ARGS+=("--switch-to-release")
+    fi
     return 0
 }
 
@@ -106,6 +155,9 @@ main() {
     local cli_path
 
     parse_args "$@"
+    if [[ "$SWITCH_TO_RELEASE" == 0 ]]; then
+        check_installation "$BIN_DIR" release
+    fi
     need bash
     need curl
     cli_path="$BIN_DIR/$CLI_BINARY"

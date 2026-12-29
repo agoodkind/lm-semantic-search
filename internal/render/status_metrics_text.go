@@ -49,6 +49,7 @@ func StatusSnapshot(response *pb.GetStatusResponse) statusdisplay.Snapshot {
 		RunID:    statusRunID(response),
 		Counters: counters,
 		Activity: activity,
+		History:  nil,
 	}
 }
 

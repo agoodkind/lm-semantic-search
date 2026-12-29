@@ -242,11 +242,18 @@ func (manager *Manager) afterDeferredBuildDelay(
 // can drive it synchronously. Shared index admission deduplicates, so calling
 // it for a worktree that already has an in-flight job is a no-op.
 func (manager *Manager) startDeferredBuild(ctx context.Context, canonicalPath string) {
+	manager.mu.Lock()
+	record, found := manager.findCodebaseByExactRoot(canonicalPath)
+	manager.mu.Unlock()
+	if !found || record.Status != model.CodebaseStatusDiscovered {
+		return
+	}
+
 	if _, err := manager.startAutomaticIndex(
 		ctx,
 		canonicalPath,
 		worktreeDeferredBuildClient,
-		emptyAutoIndexConfig(),
+		record.EffectiveConfig,
 		indexPolicyIntent{
 			Patch: model.SchedulingPolicyPatch{
 				Priority:         nil,

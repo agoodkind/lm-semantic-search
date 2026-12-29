@@ -37,7 +37,7 @@ func TestWorktreeOfEmptyIndexWaitsForEmbeddedSibling(t *testing.T) {
 
 	writeGeneratedSources(t, repository, smallRepositoryFileCount)
 	gitCommitAll(t, repository, "add sources")
-	worktree := addNestedWorktree(t, repository)
+	worktree := addWorktree(t, repository)
 
 	status := harness.indexStatusAt(worktree)
 	if status.GetCodebase().GetCanonicalPath() == worktree {
@@ -86,13 +86,16 @@ func newEmptyRepository(t *testing.T) string {
 	return repository
 }
 
-// addNestedWorktree adds a linked worktree inside the repository on a new
-// branch at the current commit and returns its resolved path.
-func addNestedWorktree(t *testing.T, repository string) string {
+func addWorktree(t *testing.T, repository string) string {
+	t.Helper()
+	return addWorktreeFrom(t, repository, worktreeBranch, "HEAD")
+}
+
+func addWorktreeFrom(t *testing.T, repository, branch, startPoint string) string {
 	t.Helper()
 
-	worktree := filepath.Join(repository, ".worktrees", worktreeBranch)
-	gitRun(t, repository, "worktree", "add", "--quiet", "-b", worktreeBranch, worktree)
+	worktree := filepath.Join(filepath.Dir(repository), branch)
+	gitRun(t, repository, "worktree", "add", "--quiet", "-b", branch, worktree, startPoint)
 	return worktree
 }
 

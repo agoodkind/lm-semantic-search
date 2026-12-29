@@ -14,12 +14,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"goodkind.io/lm-semantic-search/internal/releasecheck"
 	"goodkind.io/lm-semantic-search/internal/sandbox"
 	"goodkind.io/lm-semantic-search/test/operatorstate"
 )
@@ -255,6 +257,17 @@ func (daemon *runningDaemon) stop(t *testing.T) {
 		t.Errorf("kill daemon: %v", err)
 	}
 	<-daemon.done
+}
+
+func TestReleaseCheckRequiresSchedulerInStampedDaemon(t *testing.T) {
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	if err := releasecheck.VerifyDaemon(releaseDaemonPath, platform); err != nil {
+		t.Fatalf("rejected release daemon: %v", err)
+	}
+
+	if err := releasecheck.VerifyDaemon(localDaemonPath, platform); err == nil {
+		t.Fatal("accepted a local daemon with a release version")
+	}
 }
 
 // TestOnlyInstalledReleaseArtifactChecksForUpdates starts three daemons at

@@ -52,6 +52,7 @@ func TestInstallConcernRouterRoutesFilesAndWriteNeverDeletes(t *testing.T) {
 
 	installConcernRouter(
 		logsDir,
+		logsDir,
 		logPath,
 		rotationConfig(config.Config{LogRotationMaxBytes: 5 * 1024 * 1024}),
 	)

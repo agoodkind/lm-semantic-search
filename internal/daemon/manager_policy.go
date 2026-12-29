@@ -949,7 +949,7 @@ func (manager *Manager) recoverPendingPolicyUpdate(ctx context.Context) error {
 		}
 
 		if err := store.AppendJobEventSync(
-			manager.config.JobsPath,
+			profilePaths(manager.config, registry.Profiles).JobsPath,
 			model.JobEvent{
 				Event:      "job_policy_update_rolled_back",
 				OccurredAt: clock.Now(),

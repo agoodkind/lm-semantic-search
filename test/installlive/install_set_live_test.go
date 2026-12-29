@@ -77,10 +77,9 @@ func assertInstalledStateUnchanged(t *testing.T, binDir string, want installedSt
 	}
 }
 
-// installExistingRelease installs the newest release into a new bin directory
-// under root, then replaces each binary with distinct placeholder bytes, the
-// state of an install from an older release. A second install that replaces
-// any binary then changes its bytes. It returns the directory and its state.
+// installExistingRelease keeps the release libraries and substitutes
+// executables that report an older release. Replacing any of them changes
+// the bytes that the failure tests compare.
 func installExistingRelease(t *testing.T, root string) (string, installedState) {
 	t.Helper()
 	binDir := t.TempDir()
@@ -89,8 +88,9 @@ func installExistingRelease(t *testing.T, root string) (string, installedState) 
 	if result.exitCode != 0 {
 		t.Fatalf("first install exit = %d\nstdout:\n%s\nstderr:\n%s", result.exitCode, result.stdout, result.stderr)
 	}
+	previous := oldReleaseFixture(t)
 	for _, binary := range []string{cliBinary, mcpBinary, daemonBinary} {
-		writeFile(t, filepath.Join(binDir, binary), []byte("installed "+binary+" from an older release\n"))
+		writeFile(t, filepath.Join(binDir, binary), previous)
 	}
 	return binDir, readInstalledState(t, binDir)
 }

@@ -43,9 +43,9 @@ const (
 // an isolated daemon, and any other arguments start the daemon. Run returns
 // exit status 1 when the selected mode fails and 0 otherwise.
 //
-// For example:
+// Example exit status when the daemon fails to start:
 //
-//	os.Exit(daemonapp.Run())
+//	1
 func Run() int {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		if err := runVersion(os.Stdout); err != nil {
@@ -165,12 +165,12 @@ func rotationConfig(cfg config.Config) gklog.RotationConfig {
 // handle is released at process exit, matching the per-concern files the router
 // opens lazily. The concern is the first dot-separated segment of each message;
 // the daemon concern catches anything without a dot.
-func installConcernRouter(logsDir string, logPath string, rot gklog.RotationConfig) {
+func installConcernRouter(root, logsDir, logPath string, rot gklog.RotationConfig) {
 	combined := gklog.FileJSON(logPath, slog.LevelInfo, rot)
 	router := gklog.NewRouter(
 		logsDir,
 		slog.LevelInfo,
-		combined,
+		gklog.NewTeeHandler(combined, activityHandler(root, combined)),
 		gklog.RouterOptions{
 			FallbackConcern: "daemon",
 			Rotation:        rot,
@@ -263,7 +263,7 @@ func serve(
 	updatePolicy updateSchedulerPolicy,
 ) error {
 	var err error
-	installConcernRouter(cfg.LogsDir, cfg.LogPath, rotationConfig(cfg))
+	installConcernRouter(cfg.StateRoot, cfg.LogsDir, cfg.LogPath, rotationConfig(cfg))
 	metrics.Register()
 
 	logDaemonIdentity(rootContext, cfg)

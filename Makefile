@@ -14,6 +14,21 @@ CLI_CMD := ./cmd/$(CLI_BINARY)
 MCP_BINARY := lm-semantic-search-mcp
 MCP_CMD := ./cmd/$(MCP_BINARY)
 
+INSTALL_DIR ?= $(or $(XDG_BIN_HOME),$(HOME)/.local/bin)
+override INSTALL_TARGETS := install deploy
+
+# Check the destination before bootstrap downloads build tools.
+ifneq ($(filter $(INSTALL_TARGETS),$(MAKECMDGOALS)),)
+    override install_check := $(shell bash ./install.sh --check-development \
+        "$(INSTALL_DIR)" \
+        "$(origin SWITCH_TO_DEVELOPMENT)" \
+        '$(subst ','"'"',$(value SWITCH_TO_DEVELOPMENT))')
+
+    ifneq ($(install_check),allowed)
+        $(error Installation refused)
+    endif
+endif
+
 # make install builds and installs the daemon plus both client binaries.
 INSTALL_BINS := $(BINARY):$(CMD) $(CLI_BINARY):$(CLI_CMD) $(MCP_BINARY):$(MCP_CMD)
 RELEASE_BINS := $(INSTALL_BINS)
@@ -24,14 +39,10 @@ RELEASE_BINS := $(INSTALL_BINS)
 # Darwin-only -arch flag. This default drives local make release.
 # CI and release use the same platform list.
 RELEASE_PLATFORMS ?= darwin/arm64 linux/amd64 linux/arm64
-# The daemon starts its automatic update scheduler only in a build compiled
-# with the lmsrelease tag. make install at a release tag stamps the same version
-# string as the release, and such a build must never replace itself. The
-# release workflow's compile job runs make release with RELEASE_STAGE=compile,
-# and go-mk passes the inherited GOFLAGS to go build.
-ifeq ($(RELEASE_STAGE),compile)
-export GOFLAGS := $(strip $(GOFLAGS) -tags=lmsrelease)
-endif
+# Only release builds may start the automatic update scheduler.
+# The shared workflow invokes release-compile directly.
+release-compile release: export GOFLAGS := $(strip $(GOFLAGS) -tags=lmsrelease)
+
 # go-makefile resolves codesign and quill through PATH. These generated command
 # adapters add the daemon entitlement without applying it to either client.
 # The release package job runs quill on Linux, so this path must not depend on
@@ -116,7 +127,21 @@ go-mk-cgo-dep-tokenizers:
 # then refresh consumer copies (one-off cp; not enshrined as infrastructure).
 include bootstrap.mk
 
+# Distinguish local builds from releases even at a release tag.
+GO_BUILD_LDFLAGS += -X $(GKLOG_VPKG).Version=dev-$(GIT_VERSION)
+
 build install release: | daemon-entitlements-signer
+
+# Check the compiled daemon before signing and the archives before publication.
+.PHONY: verify-release-binaries verify-release-archives
+release-package: verify-release-binaries
+release-publish: verify-release-archives
+
+verify-release-binaries:
+	CGO_ENABLED=0 go run ./cmd/verify-release binaries "$(DIST_DIR)" $(RELEASE_PLATFORMS)
+
+verify-release-archives:
+	CGO_ENABLED=0 go run ./cmd/verify-release archives "$(DIST_DIR)" $(RELEASE_PLATFORMS)
 
 .DEFAULT_GOAL := check
 

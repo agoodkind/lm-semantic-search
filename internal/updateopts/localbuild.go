@@ -18,16 +18,19 @@ func RunningReleaseTag() (string, bool) {
 	return strings.TrimSpace(version.Version), true
 }
 
-// AutomaticUpdatesEnabled reports whether the daemon may run the scheduled
-// update check and apply. It requires the release pipeline's build tag, because
-// make install at a release tag stamps the same version string as the release.
+// AutomaticUpdatesEnabled reports whether the daemon may update itself.
+//
+// Only the release workflow sets the release build tag.
+//
+// Example version that disables automatic updates:
+//
+//	"dev-202608122028-d1-ec6489d"
 func AutomaticUpdatesEnabled() bool {
 	return builtAsReleaseArtifact() && !isLocalBuild(version.Version, version.Dirty == "true")
 }
 
 // isLocalBuild reports whether a version stamp marks a dev or locally built
-// binary. A clean build at a release tag passes this check, so callers that
-// must exclude every local build also check builtAsReleaseArtifact.
+// binary. Older local builds can report an exact release tag.
 func isLocalBuild(version string, dirty bool) bool {
 	if dirty {
 		return true
@@ -38,7 +41,7 @@ func isLocalBuild(version string, dirty bool) bool {
 		return true
 	}
 
-	if hasGitDescribeSuffix(trimmed) {
+	if strings.HasSuffix(trimmed, "-dirty") || hasGitDescribeSuffix(trimmed) {
 		return true
 	}
 

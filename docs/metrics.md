@@ -1,4 +1,22 @@
-# Read historical metrics
+# Read daemon metrics
+
+## Inspect current work and individual records
+
+Run `lm-semantic-search status` to monitor counters and activity. Left and
+Right reveal long names and text. Numeric values stay visible. Home restores
+the first column. Use Page Up and Page Down to scroll through records.
+
+The daemon retains each job transition and diagnostic for seven days across
+restarts. The screen reads older pages as it scrolls. Repeated events
+appear individually. For example, `job_progress` can appear several times
+before `job_completed`. A counter increment alone cannot identify a job.
+
+Run `lm-semantic-search status --once` to print full metric names and values
+followed by individual JSON records. The command `lm-semantic-search --json status`
+prints an object with current work in `activity` and retained records in
+`events`. Use `--since 1h` to limit the historical report and events to one hour.
+
+## Inspect a time range
 
 `lm-semantic-search status --since 1h` reports the daemon's work during the
 last hour. It reads the daemon's status reply, structured logs, and job journal.

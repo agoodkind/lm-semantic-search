@@ -144,6 +144,10 @@ The daemon stores every timestamp in UTC (see `internal/clock/clock.go`). Human-
 
 When adding new timestamp output, use `formatLocalTime` for any string headed at a human-facing display path. Anything that flows into JSON or the gRPC wire should stay UTC.
 
+### Installation and testing
+
+Keep the shared installation unchanged during testing. Build with `make build` and use the daemon sandbox for manual tests. Run `lms update apply` to update an official release or `make deploy` to update a development build. Switch build types only when the user explicitly requests a switch.
+
 ### Failing make steps
 
 If any `make` step fails, fix the underlying code, test, configuration, or documentation honestly. Do not disable, silence, weaken, baseline, or otherwise circumvent the check. Do not add `|| true`, ignore exit codes, narrow target scopes, raise thresholds, or remove checks unless the user explicitly asks for that exact policy change.

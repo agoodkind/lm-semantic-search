@@ -17,13 +17,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"sort"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"goodkind.io/go-makefile/selfupdate"
 	"goodkind.io/lm-semantic-search/internal/installer"
+	"goodkind.io/lm-semantic-search/internal/releasecheck"
 	"goodkind.io/lm-semantic-search/internal/releaseproxy"
 )
 
@@ -146,9 +147,9 @@ type updateCheck struct {
 // The exit code is 0 on success, 130 after an interrupt, and 1 on any
 // other failure.
 //
-// For example:
+// Example exit code after an interrupt:
 //
-//	os.Exit(autoupdate.Run())
+//	130
 func Run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -244,6 +245,10 @@ func (check *updateCheck) verify(ctx context.Context) error {
 		return err
 	}
 
+	if err := check.verifyDaemon(selection.previous.TagName); err != nil {
+		return err
+	}
+
 	if err := check.startAuthenticatedProxy(ctx, selection.target); err != nil {
 		return err
 	}
@@ -258,11 +263,26 @@ func (check *updateCheck) verify(ctx context.Context) error {
 		return err
 	}
 
+	if err := check.verifyDaemon(selection.target.TagName); err != nil {
+		return err
+	}
+
 	_, _ = fmt.Fprintf(
 		check.stdout,
 		"automatic update applied to all release binaries: %s\n",
 		selection.target.TagName,
 	)
+
+	return nil
+}
+
+func (check *updateCheck) verifyDaemon(tag string) error {
+	path := filepath.Join(check.installDir, daemonBinary)
+	if err := releasecheck.VerifyDaemon(path, runtime.GOOS+"/"+runtime.GOARCH); err != nil {
+		slog.Error("verify installed daemon", "tag", tag, "err", err)
+
+		return fmt.Errorf("verify installed daemon %s: %w", tag, err)
+	}
 
 	return nil
 }
@@ -298,77 +318,6 @@ func loadEnvironment(getenv func(string) string) (environment, error) {
 	}
 
 	return environment, nil
-}
-
-func selectReleases(releases []githubRelease, environment environment) (releaseSelection, error) {
-	eligible := make([]githubRelease, 0, len(releases))
-	for _, release := range releases {
-		if !release.Draft && strings.TrimSpace(release.TagName) != "" {
-			eligible = append(eligible, release)
-		}
-	}
-
-	sort.SliceStable(
-		eligible,
-		func(i int, j int) bool {
-			return eligible[i].PublishedAt.After(eligible[j].PublishedAt)
-		},
-	)
-	if environment.manual {
-		if len(eligible) < minManualReleases {
-			return releaseSelection{}, errTooFewReleases
-		}
-
-		return releaseSelection{target: eligible[0], previous: eligible[1]}, nil
-	}
-
-	targetTag := environment.refName
-	if environment.refType != "tag" {
-		targetTag = ""
-
-		for _, release := range eligible {
-			if releaseMatchesCommit(release.TagName, environment.commit) {
-				targetTag = release.TagName
-
-				break
-			}
-		}
-	}
-
-	if targetTag == "" {
-		return releaseSelection{}, &messageError{
-			message: "published release for commit " + environment.commit + " was not found",
-		}
-	}
-
-	for releaseIndex, release := range eligible {
-		if release.TagName != targetTag {
-			continue
-		}
-
-		if releaseIndex+1 >= len(eligible) {
-			return releaseSelection{}, &messageError{
-				message: "release " + targetTag + " has no preceding release",
-			}
-		}
-
-		return releaseSelection{target: release, previous: eligible[releaseIndex+1]}, nil
-	}
-
-	return releaseSelection{}, &messageError{
-		message: "target release " + targetTag + " was not found",
-	}
-}
-
-func releaseMatchesCommit(tag string, commit string) bool {
-	fields := strings.Split(strings.TrimSpace(tag), "-")
-	if len(fields) < minTagFields {
-		return false
-	}
-
-	suffix := fields[len(fields)-1]
-
-	return len(suffix) >= 7 && strings.HasPrefix(commit, suffix)
 }
 
 func (check *updateCheck) fetchReleaseSelection(ctx context.Context) (releaseSelection, error) {
@@ -726,7 +675,7 @@ func (check *updateCheck) waitForUpdate(ctx context.Context, targetTag string) e
 			}
 		}
 
-		applied, stateErr := stateReportsApplied(check.updateStatePath())
+		applied, stateErr := stateReportsApplied(check.updateStatePath(), targetTag)
 		if allCurrent && stateErr == nil && applied {
 			return nil
 		}
@@ -756,7 +705,7 @@ func (check *updateCheck) waitForUpdate(ctx context.Context, targetTag string) e
 	return errUpdateTimedOut
 }
 
-func stateReportsApplied(path string) (bool, error) {
+func stateReportsApplied(path, targetTag string) (bool, error) {
 	state, err := selfupdate.LoadState(path)
 	if err != nil {
 		slog.Warn("ci.auto_update.state_load_failed", "path", path, "err", err)
@@ -764,7 +713,7 @@ func stateReportsApplied(path string) (bool, error) {
 		return false, fmt.Errorf("load update state: %w", err)
 	}
 
-	return state.LastResult == "applied", nil
+	return state.LastResult == "applied" && state.AppliedTag == targetTag, nil
 }
 
 func (check *updateCheck) updateStatePath() string {

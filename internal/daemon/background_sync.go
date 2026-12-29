@@ -360,51 +360,59 @@ func (syncer *BackgroundSync) runSyncAll(ctx context.Context, source string) {
 			continue
 		}
 
-		syntheticJobID := fmt.Sprintf("sync-%s-%d", codebase.ID, clock.Now().Unix())
-		iterCtx := correlation.WithContext(
-			ctx,
-			correlation.FromContext(ctx).Child().WithIdentityAttributes(
-				correlation.IdentityAttribute{Key: "codebase_id", Value: codebase.ID},
-				correlation.IdentityAttribute{Key: "job_id", Value: syntheticJobID},
-			),
-		)
-
-		// Keep this codebase's ignore rules fresh independent of the file watcher.
-		// CheckSources stats the codebase's ignore sources and invalidates the
-		// resolver when any changed, so an edit to a non-indexed source or any edit
-		// made while the watcher is disabled is caught on this sweep. It runs before
-		// and independent of the change detection below.
-		syncer.manager.observer.CheckSources(iterCtx, codebase.ID, codebase.CanonicalPath)
-
-		changed, err := syncer.codebaseChanged(iterCtx, codebase)
-		if err != nil {
-			slog.ErrorContext(
-				iterCtx,
-				"check sync state failed",
-				"path",
-				codebase.CanonicalPath,
-				"err",
-				err,
-			)
-			continue
-		}
-
-		metrics.SweepRan(changed)
-		if !changed {
-			continue
-		}
-
-		// Skip this codebase while its watcher converge waits or runs. After the
-		// converge ends, a later sweep starts a sync if the codebase still differs
-		// from its snapshot.
-		if syncer.convergeAdmitted(codebase.ID) {
-			metrics.SyncSkippedInflight()
-			continue
-		}
-
-		syncer.startSweepSync(iterCtx, codebase)
+		syncer.checkIndexedCodebase(ctx, codebase)
 	}
 }
+
+func (syncer *BackgroundSync) checkIndexedCodebase(ctx context.Context, codebase model.Codebase) {
+	syntheticJobID := fmt.Sprintf("sync-%s-%d", codebase.ID, clock.Now().Unix())
+	iterCtx := correlation.WithContext(
+		ctx,
+		correlation.FromContext(ctx).Child().WithIdentityAttributes(
+			correlation.IdentityAttribute{Key: "codebase_id", Value: codebase.ID},
+			correlation.IdentityAttribute{Key: "job_id", Value: syntheticJobID},
+		),
+	)
+
+	// Keep this codebase's ignore rules fresh independent of the file watcher.
+	// CheckSources stats the codebase's ignore sources and invalidates the
+	// resolver when any changed, so an edit to a non-indexed source or any edit
+	// made while the watcher is disabled is caught on this sweep. It runs before
+	// and independent of the change detection below.
+	syncer.manager.observer.CheckSources(iterCtx, codebase.ID, codebase.CanonicalPath)
+
+	changed, err := syncer.codebaseChanged(iterCtx, codebase)
+	if err != nil {
+		slog.ErrorContext(
+			iterCtx,
+			"check sync state failed",
+			"path",
+			codebase.CanonicalPath,
+			"err",
+			err,
+		)
+
+		return
+	}
+
+	metrics.SweepRan(changed)
+	if !changed {
+		return
+	}
+
+	// Skip this codebase while its watcher converge waits or runs. After the
+	// converge ends, a later sweep starts a sync if the codebase still differs
+	// from its snapshot.
+	if syncer.convergeAdmitted(codebase.ID) {
+		recordInflightSkip(ctx, codebase.ID, "sync")
+
+		return
+	}
+
+	syncer.startSweepSync(iterCtx, codebase)
+}
+
+var errConvergeOwnership = errors.New("start converge job: codebase ownership changed")
 
 func (syncer *BackgroundSync) handleQuarantinedCodebase(
 	ctx context.Context,
@@ -561,7 +569,7 @@ func (syncer *BackgroundSync) convergeViaWatcher(
 	}
 
 	if syncer.hasActiveJob(codebase) {
-		metrics.SyncSkippedInflight()
+		recordInflightSkip(ctx, codebaseID, "converge")
 		syncer.requeuePaths(codebaseID, relativePaths)
 
 		return
@@ -574,7 +582,7 @@ func (syncer *BackgroundSync) convergeViaWatcher(
 	// Serialize converges of the same codebase so two never race on its
 	// snapshot; a concurrent one requeues rather than waits.
 	if !syncer.beginConverge(codebaseID) {
-		metrics.SyncSkippedInflight()
+		recordInflightSkip(ctx, codebaseID, "converge")
 		syncer.requeuePaths(codebaseID, relativePaths)
 
 		return
@@ -597,6 +605,20 @@ func (syncer *BackgroundSync) convergeViaWatcher(
 	}
 	defer registration.release()
 	syncer.runWatcherConverge(registrationCtx, registration, codebaseID, relativePaths)
+}
+
+func recordInflightSkip(ctx context.Context, codebaseID, operation string) {
+	total := metrics.SyncSkippedInflight()
+	slog.InfoContext(
+		ctx,
+		"sync_skipped_inflight_total",
+		"sync_skipped_inflight_total",
+		total,
+		"codebase_id",
+		codebaseID,
+		"operation",
+		operation,
+	)
 }
 
 func (syncer *BackgroundSync) runWatcherConverge(
@@ -759,15 +781,7 @@ type convergeJobRegistration struct {
 	release func()
 }
 
-func (syncer *BackgroundSync) registerConvergeJob(
-	ctx context.Context,
-	codebase model.Codebase,
-	relativePaths []string,
-) (convergeJobRegistration, context.Context, error) {
-	syncer.manager.policyMutationMutex.Lock()
-	defer syncer.manager.policyMutationMutex.Unlock()
-
-	now := clock.Now()
+func newConvergeJob(codebase model.Codebase, pathCount int) model.Job {
 	job := newQueuedJob(
 		codebase.ID,
 		codebase.CanonicalPath,
@@ -777,10 +791,23 @@ func (syncer *BackgroundSync) registerConvergeJob(
 		false,
 		codebase.EffectiveConfig,
 		emptyAdmissionBudget,
-		now,
+		clock.Now(),
 	)
-	job.Progress.FilesTotal = safeInt32(len(relativePaths))
+	job.Progress.FilesTotal = safeInt32(pathCount)
 	job.Progress.Unit = "path"
+
+	return job
+}
+
+func (syncer *BackgroundSync) registerConvergeJob(
+	ctx context.Context,
+	codebase model.Codebase,
+	relativePaths []string,
+) (convergeJobRegistration, context.Context, error) {
+	syncer.manager.policyMutationMutex.Lock()
+	defer syncer.manager.policyMutationMutex.Unlock()
+
+	job := newConvergeJob(codebase, len(relativePaths))
 
 	jobCorr := correlation.FromContext(ctx).WithIdentityAttributes(correlation.IdentityAttribute{
 		Key:   "job_id",
@@ -800,9 +827,7 @@ func (syncer *BackgroundSync) registerConvergeJob(
 		cancel()
 		syncer.requeuePaths(codebase.ID, relativePaths)
 
-		return convergeJobRegistration{}, nil, fmt.Errorf(
-			"start converge job: codebase ownership changed",
-		)
+		return convergeJobRegistration{}, nil, errConvergeOwnership
 	}
 
 	syncer.manager.cancels[job.ID] = cancel

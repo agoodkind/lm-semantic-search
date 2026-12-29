@@ -132,7 +132,7 @@ func TestWriteTotalsMeasureMultipleBatchesAndReuse(t *testing.T) {
 		t.Fatalf("Write source: %v", err)
 	}
 	gitCommitAll(t, repository, "Add values")
-	worktree := addNestedWorktree(t, repository)
+	worktree := addWorktree(t, repository)
 	before := metrics.Read()
 	initial := harness.waitForJob(harness.startIndexAt(repository))
 	requireCompleted(t, initial)

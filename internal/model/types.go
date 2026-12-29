@@ -352,10 +352,19 @@ type Job struct {
 	Error                     *JobError             `json:"error,omitempty"`
 }
 
-// RegistryFile is the durable JSON representation of tracked codebases.
+// ProfileState keeps the inactive index records in the registry transaction.
+// The first backend retains the original cache directories and job journal.
+type ProfileState struct {
+	RootBackend   VectorBackend `json:"root_backend,omitempty"`
+	ActiveBackend VectorBackend `json:"active_backend,omitempty"`
+	Inactive      []Codebase    `json:"inactive,omitempty"`
+}
+
+// RegistryFile uses Codebases as the authority for tracked repositories.
 type RegistryFile struct {
-	Codebases []Codebase `json:"codebases"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	Codebases []Codebase   `json:"codebases"`
+	Profiles  ProfileState `json:"profiles,omitzero"`
+	UpdatedAt time.Time    `json:"updated_at"`
 }
 
 // JobEvent is one append-only journal entry for a job mutation.
