@@ -16,21 +16,24 @@ const (
 	ghEnvToken     = "gh-env-test-token"
 	githubEnvToken = "github-env-test-token"
 	ghCLIToken     = "gh-cli-test-token"
+	releaseFeed    = "<feed></feed>"
 )
 
-// releaseQueryRecorder answers every release query with an empty release list
-// and records the Authorization header of each request.
+// releaseQueryRecorder answers every release feed request with an empty Atom
+// feed and records the request path and Authorization header.
 type releaseQueryRecorder struct {
 	mutex          sync.Mutex
+	paths          []string
 	authorizations []string
 }
 
 func (recorder *releaseQueryRecorder) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	recorder.mutex.Lock()
+	recorder.paths = append(recorder.paths, request.URL.Path)
 	recorder.authorizations = append(recorder.authorizations, request.Header.Get("Authorization"))
 	recorder.mutex.Unlock()
-	writer.Header().Set("Content-Type", "application/json")
-	_, _ = writer.Write([]byte("[]"))
+	writer.Header().Set("Content-Type", "application/atom+xml")
+	_, _ = writer.Write([]byte(releaseFeed))
 }
 
 // writeGitHubCLI writes a gh executable that prints token for `gh auth token`
@@ -46,7 +49,7 @@ func writeGitHubCLI(t *testing.T, token string) string {
 	return directory
 }
 
-// updatePaths are the two update operations that query the release API: the
+// updatePaths are the two update operations that query the release feed: the
 // check that the CLI `update check` command runs, and ApplyAll, which the CLI
 // `update apply` command and the daemon scheduler run.
 var updatePaths = []struct {
@@ -74,48 +77,57 @@ var updatePaths = []struct {
 	},
 }
 
-// TestUpdateSendsResolvedGitHubToken runs the update check and ApplyAll
-// against a local release API. It asserts the Authorization header for each
-// credential source in priority order: GH_TOKEN, GITHUB_TOKEN,
-// `gh auth token`, and no header when none resolves.
-func TestUpdateSendsResolvedGitHubToken(t *testing.T) {
+// TestUpdateQueriesWebFeedWithoutGitHubToken runs the update check and
+// ApplyAll against a local web release server. Both paths must request
+// releases.atom via WebBaseURLEnv without an Authorization header.
+func TestUpdateQueriesWebFeedWithoutGitHubToken(t *testing.T) {
 	cases := []struct {
 		name        string
 		ghToken     string
 		githubToken string
 		ghCLIToken  string
-		want        string
 	}{
 		{
-			name:        "GH_TOKEN wins over GITHUB_TOKEN and gh",
+			name:        "GH_TOKEN and GITHUB_TOKEN and gh set",
 			ghToken:     ghEnvToken,
 			githubToken: githubEnvToken,
 			ghCLIToken:  ghCLIToken,
-			want:        "Bearer " + ghEnvToken,
 		},
 		{
-			name:        "GITHUB_TOKEN wins over gh",
+			name:        "GITHUB_TOKEN and gh set",
+			ghToken:     "",
 			githubToken: githubEnvToken,
 			ghCLIToken:  ghCLIToken,
-			want:        "Bearer " + githubEnvToken,
 		},
 		{
-			name:       "gh auth token when no variable is set",
-			ghCLIToken: ghCLIToken,
-			want:       "Bearer " + ghCLIToken,
+			name:        "only gh auth token set",
+			ghToken:     "",
+			githubToken: "",
+			ghCLIToken:  ghCLIToken,
 		},
-		{name: "no header when nothing resolves", want: ""},
+		{
+			name:        "no credentials set",
+			ghToken:     "",
+			githubToken: "",
+			ghCLIToken:  "",
+		},
 	}
+
+	wantPath := "/" + repository + "/releases.atom"
 
 	for _, path := range updatePaths {
 		for _, testCase := range cases {
 			t.Run(
 				path.name+"/"+testCase.name,
 				func(t *testing.T) {
-					recorder := &releaseQueryRecorder{}
+					recorder := &releaseQueryRecorder{
+						mutex:          sync.Mutex{},
+						paths:          nil,
+						authorizations: nil,
+					}
 					server := httptest.NewServer(recorder)
 					t.Cleanup(server.Close)
-					t.Setenv(updateAPIBaseURLEnv, server.URL)
+					t.Setenv(updateWebBaseURLEnv, server.URL)
 					t.Setenv("GH_TOKEN", testCase.ghToken)
 					t.Setenv("GITHUB_TOKEN", testCase.githubToken)
 					pathDirectory := t.TempDir()
@@ -128,21 +140,30 @@ func TestUpdateSendsResolvedGitHubToken(t *testing.T) {
 					path.run(
 						t,
 						Overrides{
+							Client:     nil,
 							InstallDir: t.TempDir(),
 							StateRoot:  t.TempDir(),
 							CacheDir:   t.TempDir(),
+							DryRun:     false,
+							Log:        nil,
 						},
 					)
 
 					recorder.mutex.Lock()
 					defer recorder.mutex.Unlock()
 					if len(recorder.authorizations) == 0 {
-						t.Fatalf("update %s sent no release query", path.name)
+						t.Fatalf("update %s did not send a release feed request", path.name)
+					}
+
+					for _, requestPath := range recorder.paths {
+						if requestPath != wantPath {
+							t.Fatalf("path = %q, want %q", requestPath, wantPath)
+						}
 					}
 
 					for _, authorization := range recorder.authorizations {
-						if authorization != testCase.want {
-							t.Fatalf("Authorization = %q, want %q", authorization, testCase.want)
+						if authorization != "" {
+							t.Fatalf("Authorization = %q, want empty header", authorization)
 						}
 					}
 				},

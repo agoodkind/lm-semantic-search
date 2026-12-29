@@ -20,12 +20,11 @@ import (
 )
 
 const (
-	repository          = "agoodkind/lm-semantic-search"
-	repositoryURL       = "https://github.com/" + repository
-	daemonBinary        = "lm-semantic-search-daemon"
-	cliBinary           = "lm-semantic-search"
-	mcpBinary           = "lm-semantic-search-mcp"
-	updateAPIBaseURLEnv = "LM_SEMANTIC_SEARCH_UPDATE_API_BASE_URL"
+	repository    = "agoodkind/lm-semantic-search"
+	repositoryURL = "https://github.com/" + repository
+	daemonBinary  = "lm-semantic-search-daemon"
+	cliBinary     = "lm-semantic-search"
+	mcpBinary     = "lm-semantic-search-mcp"
 
 	// CLIAlias is the short name linked to the CLI binary in the bin dir.
 	CLIAlias = "lms"
