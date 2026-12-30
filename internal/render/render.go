@@ -723,10 +723,15 @@ func renderSearch(searchView view.SearchView) string {
 	formatted := make([]string, 0, len(searchView.Results))
 	for index, result := range searchView.Results {
 		language := orDefault(result.Language, "text")
+		backend := ""
+		if result.Backend != "" {
+			backend = "\n   Backend: " + result.Backend
+		}
+
 		formatted = append(
 			formatted,
 			fmt.Sprintf(
-				"%d. Code snippet (%s) [%s]\n   Location: %s:%d-%d\n   Rank: %d\n   Context:\n```%s\n%s\n```",
+				"%d. Code snippet (%s) [%s]\n   Location: %s:%d-%d\n   Rank: %d%s\n   Context:\n```%s\n%s\n```",
 				index+1,
 				language,
 				searchView.CodebaseName,
@@ -734,6 +739,7 @@ func renderSearch(searchView view.SearchView) string {
 				result.StartLine,
 				result.EndLine,
 				index+1,
+				backend,
 				language,
 				strings.TrimSpace(truncateContent(result.Content, 5000)),
 			),

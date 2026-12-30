@@ -114,6 +114,7 @@ func (manager *Manager) acquireJobCapacity(
 		ctx,
 		jobscheduler.Entry{
 			JobID:          job.ID,
+			RequireIdle:    manager.config.IdleOnly.RequiresIdle(manager.reportedVectorBackend()),
 			Policy:         job.EffectiveSchedulingPolicy,
 			QueueSequence:  job.QueueSequence,
 			State:          jobscheduler.EntryWaiting,
@@ -135,6 +136,18 @@ func (manager *Manager) acquireJobCapacity(
 		return nil, syncLockCancelled, wrappedErr
 	}
 
+	if policyErr := manager.refreshAdmissionPolicy(ctx, job, lease); policyErr != nil {
+		return nil, syncLockFailed, policyErr
+	}
+
+	return manager.takeCapacity(ctx, job, lease, holdSyncLock)
+}
+
+func (manager *Manager) refreshAdmissionPolicy(
+	ctx context.Context,
+	job model.Job,
+	lease *jobscheduler.Lease,
+) error {
 	manager.policyMutationMutex.Lock()
 	manager.mu.Lock()
 	latestJob, found := manager.jobs[job.ID]
@@ -161,7 +174,7 @@ func (manager *Manager) acquireJobCapacity(
 				wrappedErr,
 			)
 
-			return nil, syncLockFailed, wrappedErr
+			return wrappedErr
 		}
 
 		priority := latestPolicy.Priority
@@ -184,11 +197,21 @@ func (manager *Manager) acquireJobCapacity(
 				wrappedErr,
 			)
 
-			return nil, syncLockFailed, wrappedErr
+			return wrappedErr
 		}
 	}
 
 	manager.policyMutationMutex.Unlock()
+
+	return nil
+}
+
+func (manager *Manager) takeCapacity(
+	ctx context.Context,
+	job model.Job,
+	lease *jobscheduler.Lease,
+	holdSyncLock bool,
+) (*jobCapacity, syncLockOutcome, error) {
 	if !holdSyncLock && manager.semantic != nil && manager.semantic.Available() {
 		holdSyncLock = true
 	}

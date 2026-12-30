@@ -39,6 +39,8 @@ func (manager *Manager) SearchCode(
 	}
 
 	if !found {
+		slog.WarnContext(ctx, "search requires a tracked repository", "path", requestedPath)
+
 		return SearchOutcome{}, fmt.Errorf(
 			"search codebase %s: %w",
 			requestedPath,
@@ -81,10 +83,54 @@ func (manager *Manager) SearchCode(
 	// the search to that subtree so results come only from the requested path,
 	// not the whole parent index.
 	relativePathPrefix := subtreePrefix(requestedPath, codebase.CanonicalPath)
+	request := codeQuery{
+		root:       codebase.CanonicalPath,
+		query:      query,
+		extensions: normalizedExtensions,
+		prefix:     relativePathPrefix,
+		limit:      limit,
+	}
+	if manager.companion != nil {
+		results, searchErr := manager.searchProfiles(ctx, codebase, request)
+		if searchErr != nil {
+			return SearchOutcome{}, searchErr
+		}
 
-	collectionName, err := manager.prepareSearchCollection(ctx, codebase.CanonicalPath)
+		return SearchOutcome{
+			Codebase:  codebase,
+			ActiveJob: activeJob,
+			Results:   results,
+			StateNote: stateNote,
+		}, nil
+	}
+
+	if manager.semantic == nil {
+		return SearchOutcome{}, fmt.Errorf(
+			"search unavailable: %w",
+			adapterr.NewMilvusUnavailable(semantic.ErrUnavailable),
+		)
+	}
+
+	chunks, semanticErr := manager.queryIndex(ctx, request)
+
+	return manager.searchCollectionOutcome(
+		ctx,
+		codebase,
+		activeJob,
+		manager.semantic.CollectionName(codebase.CanonicalPath),
+		stateNote,
+		chunks,
+		semanticErr,
+	)
+}
+
+func (manager *Manager) queryIndex(
+	ctx context.Context,
+	request codeQuery,
+) ([]model.StoredChunk, error) {
+	collectionName, err := manager.prepareSearchCollection(ctx, request.root)
 	if err != nil {
-		return SearchOutcome{}, err
+		return nil, err
 	}
 
 	lease, leaseErr := manager.semantic.AcquireCollection(ctx, collectionName)
@@ -99,32 +145,23 @@ func (manager *Manager) SearchCode(
 			leaseErr,
 		)
 
-		return SearchOutcome{}, fmt.Errorf(
-			"acquire search collection %s: %w",
-			collectionName,
-			leaseErr,
-		)
+		return nil, fmt.Errorf("acquire search collection %s: %w", collectionName, leaseErr)
 	}
 	defer lease.Release()
 
-	chunks, semanticErr := manager.semantic.Search(
+	rows, err := manager.semantic.Search(
 		ctx,
-		codebase.CanonicalPath,
-		query,
-		limit,
-		normalizedExtensions,
-		relativePathPrefix,
+		request.root,
+		request.query,
+		request.limit,
+		request.extensions,
+		request.prefix,
 	)
+	if err != nil {
+		return nil, fmt.Errorf("query collection %s: %w", collectionName, err)
+	}
 
-	return manager.searchCollectionOutcome(
-		ctx,
-		codebase,
-		activeJob,
-		collectionName,
-		stateNote,
-		chunks,
-		semanticErr,
-	)
+	return rows, nil
 }
 
 func (manager *Manager) prepareSearchCollection(

@@ -14,14 +14,17 @@ import (
 )
 
 const (
-	profileArgumentChoices           = "standard|offline"
+	profileArgumentChoices           = "standard|offline|dual"
 	modelDownloadNetworkPolicyFlag   = "model-download-network-policy"
 	modelDownloadNetworkOverrideFlag = "model-download-network-override"
 )
 
-var errModelRequiresOfflineProfile = errors.New("--model only applies to the offline profile")
+var errSearchProfile = errors.New("--search requires the dual profile")
+
+var errModelRequiresOfflineProfile = errors.New("--model requires the offline or dual profile")
 
 type profileFlagValues struct {
+	search, idle    string
 	offlineModel    string
 	networkPolicy   string
 	networkOverride bool
@@ -29,6 +32,8 @@ type profileFlagValues struct {
 
 func newProfileCmd() *cobra.Command {
 	flagValues := &profileFlagValues{
+		search:          "",
+		idle:            "",
 		offlineModel:    "",
 		networkPolicy:   "",
 		networkOverride: false,
@@ -42,7 +47,7 @@ func newProfileCmd() *cobra.Command {
 				"Select the daemon capability profile.",
 				"",
 				argumentsHeading,
-				"  PROFILE    The profile to persist: standard or offline",
+				"  PROFILE    The profile to persist: standard, offline or dual",
 				"",
 				"The --model flag selects the offline embedding model.",
 				"Valid offline model names: " + validModelNames + ".",
@@ -52,7 +57,7 @@ func newProfileCmd() *cobra.Command {
 			"\n",
 		),
 		Args:      validateProfileArgs,
-		ValidArgs: []string{config.ProfileStandard, config.ProfileOffline},
+		ValidArgs: []string{config.ProfileStandard, config.ProfileOffline, config.ProfileDual},
 		Example: strings.Join(
 			[]string{
 				"  lm-semantic-search profile offline",
@@ -79,7 +84,7 @@ func newProfileCmd() *cobra.Command {
 				return fmt.Errorf("load daemon config: %w", err)
 			}
 
-			err = persistProfile(daemonConfig.ConfigPath, profile, flagValues.offlineModel)
+			err = persistProfile(daemonConfig.ConfigPath, profile, flagValues)
 			if err != nil {
 				return err
 			}
@@ -114,6 +119,18 @@ func newProfileCmd() *cobra.Command {
 }
 
 func (values *profileFlagValues) addFlags(command *cobra.Command, validModelNames string) {
+	command.Flags().StringVar(
+		&values.search,
+		"search",
+		"",
+		"Dual profile search mode (milvus-first, milvus, local)",
+	)
+	command.Flags().StringVar(
+		&values.idle,
+		"idle-only",
+		"",
+		"Restrict indexing to idle time (none, milvus, local, both)",
+	)
 	command.Flags().StringVar(
 		&values.offlineModel,
 		"model",
@@ -157,8 +174,18 @@ func validateModelDownloadNetworkPolicy(cmd *cobra.Command, networkPolicy string
 	return nil
 }
 
-func persistProfile(configPath string, profile string, offlineModel string) error {
-	if err := config.SetProfile(configPath, profile); err != nil {
+func persistProfile(configPath string, profile string, values *profileFlagValues) error {
+	offlineModel := values.offlineModel
+	if values.search != "" && profile != config.ProfileDual {
+		return errSearchProfile
+	}
+
+	if err := config.SetProfileOptions(
+		configPath,
+		profile,
+		config.SearchMode(values.search),
+		config.IdleOnly(values.idle),
+	); err != nil {
 		slog.Error("set daemon profile failed", "path", configPath, "profile", profile, "err", err)
 
 		return fmt.Errorf("set daemon profile: %w", err)
@@ -248,7 +275,7 @@ func validateOfflineModel(profile string, model string) error {
 		return nil
 	}
 
-	if profile != config.ProfileOffline {
+	if profile != config.ProfileOffline && profile != config.ProfileDual {
 		return errModelRequiresOfflineProfile
 	}
 

@@ -376,12 +376,13 @@ type JobEvent struct {
 
 // StoredChunk is one persisted search chunk for a codebase.
 type StoredChunk struct {
-	Content       string `json:"content"`
-	RelativePath  string `json:"relative_path"`
-	StartLine     int32  `json:"start_line"`
-	EndLine       int32  `json:"end_line"`
-	Language      string `json:"language"`
-	FileExtension string `json:"file_extension"`
+	SearchBackend VectorBackend `json:"-"`
+	Content       string        `json:"content"`
+	RelativePath  string        `json:"relative_path"`
+	StartLine     int32         `json:"start_line"`
+	EndLine       int32         `json:"end_line"`
+	Language      string        `json:"language"`
+	FileExtension string        `json:"file_extension"`
 	// SplitPart identifies one piece of an oversized chunk the token-budget
 	// splitter divided so each piece fits the embedding model's input limit. Zero
 	// marks an unsplit chunk, whose primary key is unchanged. A positive value

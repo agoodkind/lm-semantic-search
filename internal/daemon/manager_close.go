@@ -13,14 +13,22 @@ type semanticCloser interface {
 
 // Close shuts down the manager's activity, graph, journal, and semantic resources.
 func (manager *Manager) Close(ctx context.Context) error {
+	var companionErr error
+	if manager.companion != nil {
+		companionErr = manager.companion.Close(ctx)
+	}
+
 	manager.modelDownload.stop()
 	if err := manager.cancelAndWaitForJobs(ctx); err != nil {
 		return err
 	}
 
-	manager.jobScheduler.Close()
+	if manager.registryOwner == nil || manager.jobScheduler != manager.registryOwner.jobScheduler {
+		manager.jobScheduler.Close()
+	}
+
 	manager.closeJobJournal()
-	graphErr := manager.waitForGraphOperations(ctx)
+	graphErr := errors.Join(companionErr, manager.waitForGraphOperations(ctx))
 	manager.CloseGraphEngines()
 	closer, ok := manager.semantic.(semanticCloser)
 	if !ok {

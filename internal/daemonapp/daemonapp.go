@@ -185,7 +185,7 @@ func installConcernRouter(root, logsDir, logPath string, rot gklog.RotationConfi
 func parseCommandLineConfig(cfg config.Config) config.Config {
 	socketPath := flag.String("socket", cfg.SocketPath, "unix socket path")
 	stateRoot := flag.String("state-root", cfg.StateRoot, "state root")
-	profile := flag.String("profile", cfg.Profile, "runtime profile: standard or offline")
+	profile := flag.String("profile", cfg.Profile, "runtime profile: standard, offline or dual")
 	offlineEmbeddingModel := flag.String(
 		"offline-embedding-model",
 		cfg.OfflineEmbeddingModel,

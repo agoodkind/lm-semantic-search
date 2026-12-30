@@ -27,6 +27,7 @@ func chunkFromHit(hit collection.Hit) model.StoredChunk {
 	metadata := decodeMetadata(hit.Metadata)
 
 	return model.StoredChunk{
+		SearchBackend:     "",
 		Content:           hit.Content,
 		RelativePath:      hit.RelativePath,
 		StartLine:         hit.StartLine,

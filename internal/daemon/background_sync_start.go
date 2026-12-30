@@ -19,6 +19,11 @@ func (syncer *BackgroundSync) Start(ctx context.Context) {
 		return
 	}
 
+	if other := syncer.manager; other != nil && other.companion != nil {
+		peer := other.companion
+		NewBackgroundSync(peer.config, peer).start(ctx)
+	}
+
 	syncer.start(ctx)
 }
 

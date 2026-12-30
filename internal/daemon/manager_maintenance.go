@@ -116,6 +116,20 @@ func (manager *Manager) SetMaintenance(
 	manager.mu.Unlock()
 
 	manager.applyMaintenanceGate(next.Enabled)
+	if peer := manager.companion; peer != nil {
+		peer.mu.Lock()
+
+		peer.maintenance = next
+		for _, job := range peer.jobs {
+			if !isTerminalJobState(job.State) {
+				activeJobs++
+			}
+		}
+
+		peer.mu.Unlock()
+		peer.applyMaintenanceGate(next.Enabled)
+	}
+
 	if next.Enabled != previous.Enabled {
 		slog.WarnContext(
 			ctx,

@@ -358,6 +358,7 @@ func (runner *Runner) processFile(
 		chunks = append(
 			chunks,
 			model.StoredChunk{
+				SearchBackend:     "",
 				Content:           splitChunk.Content,
 				RelativePath:      relativePath,
 				StartLine:         safeInt32(splitChunk.StartLine),

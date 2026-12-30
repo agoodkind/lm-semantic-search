@@ -298,6 +298,10 @@ func (syncer *BackgroundSync) runSyncAll(ctx context.Context, source string) {
 		return
 	}
 
+	if syncer.manager.registryOwner != nil {
+		syncer.manager.registryOwner.refreshCompanion(ctx)
+	}
+
 	syncer.manager.RepairMissingCollections(ctx)
 
 	codebases := syncer.manager.ListIndexes(ctx)
@@ -1196,6 +1200,10 @@ func (syncer *BackgroundSync) start(ctx context.Context) {
 		syncer.queue = NewEventQueue(
 			defaultTriggerDebounce,
 			func(codebaseID string, relativePaths []string) {
+				if syncer.manager.companion != nil {
+					syncer.manager.scheduleCompanion(ctx, codebaseID)
+				}
+
 				syncer.convergeViaWatcher(ctx, codebaseID, relativePaths)
 			},
 		)

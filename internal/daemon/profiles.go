@@ -127,17 +127,23 @@ func (manager *Manager) restoreProfile(shared, previous []model.Codebase) []mode
 			record = manager.discoverProfileIndex(repo)
 		}
 
-		record.SchedulingPolicy = repo.SchedulingPolicy
-		record.PolicyPendingInitialization = repo.PolicyPendingInitialization
-		record.AutoIndexingPaused = repo.AutoIndexingPaused
-		record.WorktreeCommonDir = repo.WorktreeCommonDir
-		record.WorktreeSourcePath = repo.WorktreeSourcePath
-		record.WorktreeSourceID = repo.WorktreeSourceID
-		record.WorktreeStartingCommit = repo.WorktreeStartingCommit
+		record = shareRepository(record, repo)
 		records = append(records, record)
 	}
 
 	return records
+}
+
+func shareRepository(record, repo model.Codebase) model.Codebase {
+	record.SchedulingPolicy = repo.SchedulingPolicy
+	record.PolicyPendingInitialization = repo.PolicyPendingInitialization
+	record.AutoIndexingPaused = repo.AutoIndexingPaused
+	record.WorktreeCommonDir = repo.WorktreeCommonDir
+	record.WorktreeSourcePath = repo.WorktreeSourcePath
+	record.WorktreeSourceID = repo.WorktreeSourceID
+	record.WorktreeStartingCommit = repo.WorktreeStartingCommit
+
+	return record
 }
 
 func (manager *Manager) discoverProfileIndex(repo model.Codebase) model.Codebase {

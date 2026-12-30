@@ -552,6 +552,7 @@ type BannerView struct {
 
 // SearchResultView is one reduced search hit.
 type SearchResultView struct {
+	Backend      string
 	RelativePath string
 	StartLine    int32
 	EndLine      int32

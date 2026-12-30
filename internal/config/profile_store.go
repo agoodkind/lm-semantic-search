@@ -23,8 +23,19 @@ const (
 // SetProfile atomically updates the profile in the daemon JSON config while
 // preserving every other known or future field.
 func SetProfile(path string, profile string) error {
-	if profile != ProfileStandard && profile != ProfileOffline {
-		return fmt.Errorf("profile must be %q or %q", ProfileStandard, ProfileOffline)
+	return SetProfileOptions(path, profile, "", "")
+}
+
+var errInvalidProfile = errors.New(`profile must be "standard", "offline" or "dual"`)
+
+// SetProfileOptions writes the profile and explicit policy changes together.
+func SetProfileOptions(path, profile string, search SearchMode, idle IdleOnly) error {
+	if err := ValidatePolicies(search, idle); err != nil {
+		return err
+	}
+
+	if profile != ProfileStandard && profile != ProfileOffline && profile != ProfileDual {
+		return errInvalidProfile
 	}
 
 	document := make(map[string]json.RawMessage)
@@ -50,6 +61,22 @@ func SetProfile(path string, profile string) error {
 	}
 
 	document[profileJSONField] = profileData
+
+	for key, value := range map[string]string{
+		"searchMode": string(search),
+		"idleOnly":   string(idle),
+	} {
+		if value == "" {
+			continue
+		}
+
+		encoded, encodeErr := json.Marshal(value)
+		if encodeErr != nil {
+			return fmt.Errorf("encode %s: %w", key, encodeErr)
+		}
+
+		document[key] = encoded
+	}
 
 	output, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {

@@ -42,6 +42,7 @@ const (
 
 // Entry describes one job competing for scheduler capacity.
 type Entry struct {
+	RequireIdle      bool
 	JobID            string
 	Policy           model.SchedulingPolicy
 	QueueSequence    uint64
@@ -789,7 +790,7 @@ func (scheduler *Scheduler) rebalanceLocked() {
 
 	for _, entry := range scheduler.entries {
 		if entry.State == EntryRunning {
-			reason := scheduler.quietBlockingReasonLocked(entry.Policy)
+			reason := scheduler.quietBlockingReasonLocked(entry.Policy, entry.RequireIdle)
 			entry.PauseRequested = reason != ""
 			entry.Reason = reason
 		}
@@ -832,7 +833,7 @@ func (scheduler *Scheduler) eligibleWaitingEntriesLocked() []*Entry {
 
 	eligible := make([]*Entry, 0, len(waiting))
 	for _, entry := range waiting {
-		if scheduler.quietBlockingReasonLocked(entry.Policy) == "" {
+		if scheduler.quietBlockingReasonLocked(entry.Policy, entry.RequireIdle) == "" {
 			eligible = append(eligible, entry)
 		}
 	}
@@ -910,7 +911,10 @@ func schedulerVictimBefore(left *Entry, right *Entry) bool {
 func (scheduler *Scheduler) waitingReasonLocked(
 	entry *Entry,
 ) model.SchedulingReason {
-	if reason := scheduler.quietBlockingReasonLocked(entry.Policy); reason != "" {
+	if reason := scheduler.quietBlockingReasonLocked(
+		entry.Policy,
+		entry.RequireIdle,
+	); reason != "" {
 		return reason
 	}
 
@@ -921,7 +925,7 @@ func (scheduler *Scheduler) waitingReasonLocked(
 			continue
 		}
 
-		if scheduler.quietBlockingReasonLocked(candidate.Policy) != "" {
+		if scheduler.quietBlockingReasonLocked(candidate.Policy, candidate.RequireIdle) != "" {
 			continue
 		}
 
@@ -935,8 +939,9 @@ func (scheduler *Scheduler) waitingReasonLocked(
 
 func (scheduler *Scheduler) quietBlockingReasonLocked(
 	policy model.SchedulingPolicy,
+	requireIdle bool,
 ) model.SchedulingReason {
-	if !policy.Quiet {
+	if !policy.Quiet && !requireIdle {
 		return ""
 	}
 
@@ -944,7 +949,7 @@ func (scheduler *Scheduler) quietBlockingReasonLocked(
 		return ReasonThermalUnsafe
 	}
 
-	if policy.Priority == model.JobPriorityHigh {
+	if policy.Priority == model.JobPriorityHigh && !requireIdle {
 		return ""
 	}
 

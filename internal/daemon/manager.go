@@ -24,7 +24,6 @@ import (
 	"goodkind.io/lm-semantic-search/internal/localvec"
 	"goodkind.io/lm-semantic-search/internal/model"
 	"goodkind.io/lm-semantic-search/internal/platformactivity"
-	"goodkind.io/lm-semantic-search/internal/semantic"
 	"goodkind.io/lm-semantic-search/internal/spans"
 	"goodkind.io/lm-semantic-search/internal/store"
 )
@@ -70,6 +69,10 @@ type CodebaseLifecycleHook interface {
 
 // Manager coordinates persisted codebase and job state for the daemon.
 type Manager struct {
+	// The foreground manager owns registration. Its companion only persists index progress.
+	companion             *Manager
+	registryOwner         *Manager
+	pairMu                sync.Mutex
 	config                config.Config
 	mu                    sync.Mutex
 	policyMutationBlocked bool
@@ -239,6 +242,9 @@ func initializeManager(
 	dependencies managerDependencies,
 ) *Manager {
 	return &Manager{
+		companion:             nil,
+		registryOwner:         nil,
+		pairMu:                sync.Mutex{},
 		config:                cfg,
 		mu:                    sync.Mutex{},
 		policyMutationBlocked: false,
@@ -312,7 +318,26 @@ func newManagerWithDependencies(
 	cfg config.Config,
 	dependencies managerDependencies,
 ) (*Manager, error) {
+	if err := config.ValidatePolicies(cfg.SearchMode, cfg.IdleOnly); err != nil {
+		slog.ErrorContext(ctx, "invalid index policies", "err", err)
+		return nil, fmt.Errorf("validate index policies: %w", err)
+	}
+
+	if cfg.Profile == config.ProfileDual {
+		return newDualManager(ctx, cfg, dependencies)
+	}
+
+	return newIndexManager(ctx, cfg, dependencies, nil)
+}
+
+func newIndexManager(
+	ctx context.Context,
+	cfg config.Config,
+	dependencies managerDependencies,
+	owner *Manager,
+) (*Manager, error) {
 	manager := initializeManager(ctx, cfg, dependencies)
+	manager.registryOwner = owner
 	if err := store.EnsureDir(cfg.GraphDir); err != nil {
 		slog.ErrorContext(
 			ctx,
@@ -355,7 +380,7 @@ func newManagerWithDependencies(
 	}
 
 	manager.semantic = semanticBackend
-	if svc, ok := semanticBackend.(*semantic.Service); ok && svc.Degraded() {
+	if semanticBackend != nil && semanticBackend.Degraded() {
 		manager.health = dependencyHealth{
 			Mode:                dependencyStoreUnavailable,
 			Since:               clock.Now(),
@@ -458,6 +483,10 @@ func (manager *Manager) saveLocked() error {
 			return codebases[i].CanonicalPath < codebases[j].CanonicalPath
 		},
 	)
+	if manager.registryOwner != nil {
+		return manager.registryOwner.saveCompanion(codebases)
+	}
+
 	registry := model.RegistryFile{
 		Codebases: codebases,
 		Profiles:  manager.profiles,
@@ -1052,6 +1081,10 @@ func (manager *Manager) GetJob(jobID string) (model.Job, bool) {
 	job, found := manager.jobs[jobID]
 	manager.mu.Unlock()
 	if !found {
+		if manager.companion != nil {
+			return manager.companion.GetJob(jobID)
+		}
+
 		return job, false
 	}
 
@@ -1082,6 +1115,10 @@ func (manager *Manager) ListJobs(codebaseID string) []model.Job {
 
 	for index := range jobs {
 		jobs[index] = jobWithSchedulerReason(jobs[index], schedulingReasons)
+	}
+
+	if manager.companion != nil {
+		jobs = append(jobs, manager.companion.ListJobs(codebaseID)...)
 	}
 
 	sort.Slice(
