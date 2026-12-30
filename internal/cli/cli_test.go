@@ -193,6 +193,52 @@ func TestProfileCommandRejectsUnknownModelWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestDualProfileSchedules(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONTEXTD_CONFIG_ROOT", t.TempDir())
+	t.Setenv("CLAUDE_CONTEXT_PROFILE", "")
+
+	for _, test := range []struct {
+		policy         string
+		primary, local bool
+	}{
+		{"none", false, false},
+		{"milvus", true, false},
+		{"both", true, true},
+		{"local", false, true},
+	} {
+		root, _, _ := testRoot()
+		root.SetArgs([]string{
+			"profile",
+			"dual",
+			"--search",
+			"milvus-first",
+			"--idle-only",
+			test.policy,
+		})
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg, err := config.Default()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if cfg.Profile != config.ProfileDual || cfg.SearchMode != config.SearchOrdered ||
+			cfg.IdleOnly.RequiresIdle(config.IndexBackendMilvus) != test.primary ||
+			cfg.IdleOnly.RequiresIdle(config.IndexBackendLocal) != test.local {
+			t.Fatalf("policy %s persisted as %q with %q", test.policy, cfg.IdleOnly, cfg.SearchMode)
+		}
+	}
+
+	root, _, _ := testRoot()
+	root.SetArgs([]string{"profile", "dual", "--idle-only", "invalid"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("accepted an unknown schedule")
+	}
+}
+
 func TestProfileCommandRejectsModelForStandard(t *testing.T) {
 	configRoot := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
@@ -212,7 +258,7 @@ func TestProfileCommandRejectsModelForStandard(t *testing.T) {
 		t.Fatal("profile command returned no error")
 	}
 
-	if err.Error() != "--model only applies to the offline profile" {
+	if err.Error() != "--model requires the offline or dual profile" {
 		t.Fatalf("error = %q", err.Error())
 	}
 
@@ -275,7 +321,7 @@ func TestProfileCommandValidatesArgumentsBeforeWritingConfig(t *testing.T) {
 		{
 			name:      "zero arguments",
 			arguments: []string{"profile"},
-			wantError: "profile requires a PROFILE argument (standard|offline)",
+			wantError: "profile requires a PROFILE argument (standard|offline|dual)",
 		},
 		{
 			name:           "one valid argument",
@@ -285,7 +331,7 @@ func TestProfileCommandValidatesArgumentsBeforeWritingConfig(t *testing.T) {
 		{
 			name:      "one invalid argument",
 			arguments: []string{"profile", "invalid"},
-			wantError: `set daemon profile: profile must be "standard" or "offline"`,
+			wantError: `set daemon profile: profile must be "standard", "offline" or "dual"`,
 		},
 		{
 			name:      "extra arguments",

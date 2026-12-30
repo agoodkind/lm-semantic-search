@@ -67,6 +67,15 @@ func sortResumePlans(plans []resumePlan) {
 // background repair pass restarts the build, rather than parking it as failed.
 // Call this once after NewManager returns and before the daemon advertises ready.
 func (manager *Manager) ResumeOrphanedJobs(ctx context.Context) {
+	if manager.companion != nil {
+		manager.companion.ResumeOrphanedJobs(ctx)
+	}
+
+	plans := manager.resumePlans()
+	manager.resumePlansOnBoot(ctx, plans)
+}
+
+func (manager *Manager) resumePlans() []resumePlan {
 	manager.mu.Lock()
 	plans := make([]resumePlan, 0)
 
@@ -136,6 +145,10 @@ func (manager *Manager) ResumeOrphanedJobs(ctx context.Context) {
 
 	manager.mu.Unlock()
 
+	return plans
+}
+
+func (manager *Manager) resumePlansOnBoot(ctx context.Context, plans []resumePlan) {
 	// A daemon restarted during maintenance leaves its interrupted builds where
 	// they are; the repair pass resumes them on the first sweep after the mode
 	// ends, exactly as it does when resume-on-boot is off.

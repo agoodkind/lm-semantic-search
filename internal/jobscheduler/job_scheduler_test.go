@@ -74,6 +74,46 @@ func (source *panicActivitySource) Sample(
 	return snapshot
 }
 
+func TestIdleOnlyJobLeavesCapacityForForegroundWork(t *testing.T) {
+	source := &activityTestSource{snapshot: platformactivity.Snapshot{InputAvailable: true}}
+	scheduler := New(t.Context(), 1, source)
+	defer scheduler.Close()
+	deferred := schedulerTestEntry("deferred", model.JobPriorityHigh, 1)
+	deferred.RequireIdle = true
+	ready := make(chan *Lease, 1)
+	go func() {
+		lease, err := scheduler.Acquire(t.Context(), deferred)
+		if err != nil {
+			t.Errorf("acquire idle slot: %v", err)
+		}
+
+		ready <- lease
+	}()
+	waitForSchedulerCounts(t, scheduler, model.JobPriorityHigh, 0, 1, 0)
+	foreground, err := scheduler.Acquire(
+		t.Context(),
+		schedulerTestEntry("foreground", model.JobPriorityNormal, 2),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	foreground.Release()
+	source.setSnapshot(quietActivitySnapshot())
+	scheduler.sampleActivity(t.Context())
+	lease := <-ready
+	if lease == nil {
+		t.Fatal("idle job did not resume")
+	}
+
+	defer lease.Release()
+	source.setSnapshot(platformactivity.Snapshot{InputAvailable: true})
+	scheduler.sampleActivity(t.Context())
+	if pause, reason := lease.Checkpoint(); !pause || reason != ReasonWaitingForInputIdle {
+		t.Fatalf("expected an idle pause, got %v %v", pause, reason)
+	}
+}
+
 func TestQuietAdmissionRequiresConfiguredInputIdle(t *testing.T) {
 	source := &activityTestSource{
 		snapshot: platformactivity.Snapshot{

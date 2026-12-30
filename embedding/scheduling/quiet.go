@@ -76,6 +76,7 @@ func (s *Scheduler) Acquire(ctx context.Context) (func(), error) {
 	lease, err := s.scheduler.Acquire(
 		batchCtx,
 		jobscheduler.Entry{
+			RequireIdle:    false,
 			JobID:          strconv.FormatUint(sequence, 10),
 			Policy:         policy,
 			QueueSequence:  sequence,

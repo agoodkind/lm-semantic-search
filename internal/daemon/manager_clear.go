@@ -40,9 +40,7 @@ func (manager *Manager) clearIndex(
 		manager.policyMutationMutex.Unlock()
 		policyLocked = false
 	}
-	defer func() {
-		unlockPolicy()
-	}()
+	defer unlockPolicy()
 	canonicalPath, err := manager.resolveCanonicalPath(requestedPath)
 	if err != nil {
 		slog.ErrorContext(ctx, "canonicalize path failed", "path", requestedPath, "err", err)
@@ -95,10 +93,26 @@ func (manager *Manager) clearIndex(
 	manager.mu.Lock()
 	delete(manager.pendingCodeJobs, codebase.ID)
 	manager.mu.Unlock()
+	if manager.companion != nil {
+		manager.pairMu.Lock()
+		defer manager.pairMu.Unlock()
+		if err := manager.clearCompanion(ctx, codebase); err != nil {
+			return model.Codebase{}, err
+		}
+	}
+
 	if err := manager.removeCodebaseArtifacts(ctx, codebase); err != nil {
 		return model.Codebase{}, err
 	}
 
+	return manager.unregisterCleared(ctx, codebase, unlockPolicy)
+}
+
+func (manager *Manager) unregisterCleared(
+	ctx context.Context,
+	codebase model.Codebase,
+	unlockPolicy func(),
+) (model.Codebase, error) {
 	manager.mu.Lock()
 	clearedCodebase := codebase
 	current, found := manager.codebases[codebase.ID]

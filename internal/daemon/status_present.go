@@ -856,6 +856,7 @@ func resolveSearchResults(chunks []model.StoredChunk) []view.SearchResultView {
 		results = append(
 			results,
 			view.SearchResultView{
+				Backend:      string(chunk.SearchBackend),
 				RelativePath: chunk.RelativePath,
 				StartLine:    chunk.StartLine,
 				EndLine:      chunk.EndLine,

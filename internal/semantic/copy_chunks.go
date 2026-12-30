@@ -429,6 +429,34 @@ func copiedColumns(resultSet milvusclient.ResultSet) (copiedRowColumns, error) {
 	return columns, nil
 }
 
+func copiedLineRange(
+	ctx context.Context,
+	columns copiedRowColumns,
+	rowIndex int,
+) (int64, int64, error) {
+	startLineValue, err := columns.startLine.GetAsInt64(rowIndex)
+	if err != nil {
+		slog.ErrorContext(
+			ctx,
+			"read start line column for copy failed",
+			"row",
+			rowIndex,
+			"err",
+			err,
+		)
+
+		return 0, 0, fmt.Errorf("read start_line column at %d: %w", rowIndex, err)
+	}
+
+	endLineValue, err := columns.endLine.GetAsInt64(rowIndex)
+	if err != nil {
+		slog.ErrorContext(ctx, "read end line column for copy failed", "row", rowIndex, "err", err)
+		return 0, 0, fmt.Errorf("read end_line column at %d: %w", rowIndex, err)
+	}
+
+	return startLineValue, endLineValue, nil
+}
+
 func copiedRowAt(
 	ctx context.Context,
 	collectionName string,
@@ -458,24 +486,9 @@ func copiedRowAt(
 		return copiedRow{}, fmt.Errorf("read content column at %d: %w", rowIndex, err)
 	}
 
-	startLineValue, err := columns.startLine.GetAsInt64(rowIndex)
+	startLineValue, endLineValue, err := copiedLineRange(ctx, columns, rowIndex)
 	if err != nil {
-		slog.ErrorContext(
-			ctx,
-			"read start line column for copy failed",
-			"row",
-			rowIndex,
-			"err",
-			err,
-		)
-
-		return copiedRow{}, fmt.Errorf("read start_line column at %d: %w", rowIndex, err)
-	}
-
-	endLineValue, err := columns.endLine.GetAsInt64(rowIndex)
-	if err != nil {
-		slog.ErrorContext(ctx, "read end line column for copy failed", "row", rowIndex, "err", err)
-		return copiedRow{}, fmt.Errorf("read end_line column at %d: %w", rowIndex, err)
+		return copiedRow{}, err
 	}
 
 	fileExtensionValue, err := columns.fileExtension.GetAsString(rowIndex)
@@ -522,6 +535,7 @@ func copiedRowAt(
 
 	return copiedRow{
 		chunk: model.StoredChunk{
+			SearchBackend:     "",
 			Content:           contentValue,
 			RelativePath:      relativePath,
 			StartLine:         milvusstore.SafeInt32(startLineValue),

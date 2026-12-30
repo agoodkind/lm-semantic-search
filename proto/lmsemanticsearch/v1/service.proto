@@ -325,6 +325,8 @@ message SearchResult {
   string language = 4;
   double score = 5;
   string content = 6;
+  // The dual profile identifies the index that returned this hit.
+  string vector_backend = 7;
 }
 
 message StartIndexRequest {

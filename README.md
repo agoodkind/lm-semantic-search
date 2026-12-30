@@ -56,6 +56,29 @@ The model cache is separate from the state root because the two have different l
 
 Moving these by hand is rarely necessary. To run a second daemon that touches none of the operator's files, use [`lm-semantic-search-daemon sandbox`](docs/sandbox.md), which sets them all.
 
+## Search both indexes
+
+The `dual` profile maintains the standard and offline indexes for each tracked repository. Each index uses its own embedding model and saves its own progress. The daemon shares repository discovery and indexing capacity.
+
+Run this command and restart the daemon to search Milvus first and defer its indexing work until the computer is idle.
+
+```sh
+lms profile dual --search milvus-first --idle-only milvus
+```
+
+The search option sets `searchMode` for the dual profile. The default, `milvus-first`, keeps the Milvus ranking and fills remaining places with local matches for code that Milvus lacks. If Milvus cannot serve the request, the daemon searches locally. Each result identifies its source. Select `milvus` or `local` to query one index while maintaining both.
+
+The scheduling option sets `idleOnly` independently of search. The daemon keeps the previous setting when a command omits the option.
+
+| Value | Indexes that must wait for idle time |
+|---|---|
+| `none` (default) | Neither index adds a delay to the repository schedule. |
+| `milvus` | Only Milvus waits. |
+| `local` | Only the local index waits. |
+| `both` | Both indexes wait. |
+
+The idle requirement uses the repository's idle threshold and applies even to high priority jobs. Searches can run while indexing waits.
+
 ## Offline profile
 
 The `offline` profile runs indexing and search entirely on the local machine, so it needs no Docker, GPU, or hosted model server. It uses an on-disk approximate-nearest-neighbor vector index and an in-process ONNX embedding model that the daemon downloads and caches on first use. The local model provides lower retrieval precision than the default profile. See [docs/offline.md](docs/offline.md) for how it works, its limits, and switching back.

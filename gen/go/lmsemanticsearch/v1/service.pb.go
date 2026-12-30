@@ -1879,13 +1879,15 @@ func (x *Job) GetSchedulingReason() SchedulingReason {
 }
 
 type SearchResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RelativePath  string                 `protobuf:"bytes,1,opt,name=relative_path,json=relativePath,proto3" json:"relative_path,omitempty"`
-	StartLine     int32                  `protobuf:"varint,2,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
-	EndLine       int32                  `protobuf:"varint,3,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
-	Language      string                 `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`
-	Score         float64                `protobuf:"fixed64,5,opt,name=score,proto3" json:"score,omitempty"`
-	Content       string                 `protobuf:"bytes,6,opt,name=content,proto3" json:"content,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RelativePath string                 `protobuf:"bytes,1,opt,name=relative_path,json=relativePath,proto3" json:"relative_path,omitempty"`
+	StartLine    int32                  `protobuf:"varint,2,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
+	EndLine      int32                  `protobuf:"varint,3,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
+	Language     string                 `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`
+	Score        float64                `protobuf:"fixed64,5,opt,name=score,proto3" json:"score,omitempty"`
+	Content      string                 `protobuf:"bytes,6,opt,name=content,proto3" json:"content,omitempty"`
+	// The dual profile identifies the index that returned this hit.
+	VectorBackend string `protobuf:"bytes,7,opt,name=vector_backend,json=vectorBackend,proto3" json:"vector_backend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1958,6 +1960,13 @@ func (x *SearchResult) GetScore() float64 {
 func (x *SearchResult) GetContent() string {
 	if x != nil {
 		return x.Content
+	}
+	return ""
+}
+
+func (x *SearchResult) GetVectorBackend() string {
+	if x != nil {
+		return x.VectorBackend
 	}
 	return ""
 }
@@ -4724,7 +4733,7 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\aoutcome\x18\x14 \x01(\tR\aoutcome\x12e\n" +
 	"\x1beffective_scheduling_policy\x18\x15 \x01(\v2%.lmsemanticsearch.v1.SchedulingPolicyR\x19effectiveSchedulingPolicy\x12%\n" +
 	"\x0equeue_sequence\x18\x16 \x01(\x04R\rqueueSequence\x12R\n" +
-	"\x11scheduling_reason\x18\x17 \x01(\x0e2%.lmsemanticsearch.v1.SchedulingReasonR\x10schedulingReason\"\xb9\x01\n" +
+	"\x11scheduling_reason\x18\x17 \x01(\x0e2%.lmsemanticsearch.v1.SchedulingReasonR\x10schedulingReason\"\xe0\x01\n" +
 	"\fSearchResult\x12#\n" +
 	"\rrelative_path\x18\x01 \x01(\tR\frelativePath\x12\x1d\n" +
 	"\n" +
@@ -4732,7 +4741,8 @@ const file_lmsemanticsearch_v1_service_proto_rawDesc = "" +
 	"\bend_line\x18\x03 \x01(\x05R\aendLine\x12\x1a\n" +
 	"\blanguage\x18\x04 \x01(\tR\blanguage\x12\x14\n" +
 	"\x05score\x18\x05 \x01(\x01R\x05score\x12\x18\n" +
-	"\acontent\x18\x06 \x01(\tR\acontent\"\xfc\x03\n" +
+	"\acontent\x18\x06 \x01(\tR\acontent\x12%\n" +
+	"\x0evector_backend\x18\a \x01(\tR\rvectorBackend\"\xfc\x03\n" +
 	"\x11StartIndexRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
 	"\x05force\x18\x02 \x01(\bR\x05force\x12?\n" +

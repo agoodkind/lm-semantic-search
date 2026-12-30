@@ -182,6 +182,7 @@ func vectorDimensions(rows []row) (int, error) {
 
 func (stored row) chunk(score float64) model.StoredChunk {
 	return model.StoredChunk{
+		SearchBackend:     "",
 		Content:           stored.Content,
 		RelativePath:      stored.RelativePath,
 		StartLine:         stored.StartLine,

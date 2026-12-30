@@ -138,6 +138,8 @@ func (server *reuseLookupServer) DescribeCollection(
 			Fields: []*schemapb.FieldSchema{
 				{Name: primaryKey, DataType: schemapb.DataType_VarChar, IsPrimaryKey: true},
 				{Name: contentFieldName, DataType: schemapb.DataType_VarChar},
+				{Name: relativePathFieldName, DataType: schemapb.DataType_VarChar},
+				{Name: splitPartFieldName, DataType: schemapb.DataType_Int64, Nullable: true},
 				{Name: contentHashFieldName, DataType: schemapb.DataType_VarChar, Nullable: true},
 				{
 					Name:     embeddingModelFieldName,
