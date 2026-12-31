@@ -101,6 +101,8 @@ func OptionsForInstallDir(installDir string, overrides Overrides) ([]selfupdate.
 				DryRun:         overrides.DryRun,
 				Log:            overrides.Log,
 				RequiredAssets: nil,
+				ChecksumsAsset: "",
+				ExpectedCommit: "",
 			},
 		)
 	}
@@ -211,6 +213,8 @@ func configForBinary(binary string) selfupdate.Config {
 	return selfupdate.Config{
 		Repo:              repository,
 		Binary:            binary,
+		DarwinImage:       cliBinary,
+		DarwinMember:      binary,
 		CurrentVersion:    version.Version,
 		CurrentCommit:     version.Commit,
 		CurrentBuildHash:  version.BuildHash(),
