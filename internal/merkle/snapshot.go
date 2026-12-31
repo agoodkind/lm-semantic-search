@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/internal/discovery"
 	"goodkind.io/lm-semantic-search/internal/indexability"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -197,10 +199,10 @@ func Capture(
 		// metadata for resolver.Decide and inodeFromFileInfo. For a symbolic link,
 		// Capture calls os.Stat to read the target metadata for resolver.Decide.
 		// Capture does not record an inode entry for a symbolic link.
-		info, err := os.Lstat(path)
+		info, err := fileio.Stat(ctx, "merkle.Capture", path, os.Lstat)
 		symlink := err == nil && info.Mode()&os.ModeSymlink != 0
 		if symlink {
-			info, err = os.Stat(path)
+			info, err = fileio.Stat(ctx, "merkle.Capture", path, os.Stat)
 		}
 
 		if err != nil {
@@ -240,7 +242,7 @@ func Capture(
 			continue
 		}
 
-		data, err := os.ReadFile(path)
+		data, err := fileio.Run(ctx, "merkle.Capture", path, os.ReadFile)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || skipReadFailureForSnapshot(path) {
 				continue
@@ -350,12 +352,13 @@ var ErrConfigDigestMismatch = errors.New("merkle snapshot was written for a diff
 // legacy digest matches the request, the snapshot is treated as valid
 // and returned with the request digest stamped in memory.
 func LoadSnapshotForConfig(
+	ctx context.Context,
 	path string,
 	configDigest string,
 	legacyAcceptDigest string,
 ) (Snapshot, error) {
 	empty := Snapshot{ConfigDigest: configDigest, Files: map[string]string{}, Inodes: nil}
-	snapshot, err := ReadSnapshot(path)
+	snapshot, err := ReadSnapshot(ctx, path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("load merkle snapshot failed; treating as empty", "path", path, "err", err)
@@ -393,11 +396,12 @@ func LoadSnapshotForConfig(
 // the error. That is the staging bootstrap checkpoint, which a build that was
 // interrupted before its first per-file write legitimately never created.
 func LoadOptionalSnapshotForConfig(
+	ctx context.Context,
 	path string,
 	configDigest string,
 	legacyAcceptDigest string,
 ) Snapshot {
-	snapshot, _ := LoadSnapshotForConfig(path, configDigest, legacyAcceptDigest)
+	snapshot, _ := LoadSnapshotForConfig(ctx, path, configDigest, legacyAcceptDigest)
 	return snapshot
 }
 
@@ -406,10 +410,10 @@ func LoadOptionalSnapshotForConfig(
 // lost checkpoint from one that was never written, so it never reports an
 // absent file as a fault. A file that exists but cannot be read or parsed is a
 // real failure and is logged as one.
-func ReadSnapshot(path string) (Snapshot, error) {
+func ReadSnapshot(ctx context.Context, path string) (Snapshot, error) {
 	slog.Debug("read Merkle snapshot", "path", path)
 
-	data, err := os.ReadFile(path)
+	data, err := fileio.Run(ctx, "merkle.ReadSnapshot", path, os.ReadFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			slog.Debug("read Merkle snapshot not found; starting fresh", "path", path)

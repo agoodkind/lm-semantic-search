@@ -90,7 +90,7 @@ func TestConvergePathsRootMissingMarksMissingAndSkipsDelete(t *testing.T) {
 		t.Fatalf("reindex calls = %d, want 0 when the root disappears", got)
 	}
 
-	snapshot, err := merkle.ReadSnapshot(manager.snapshotPathForCodebase(codebase))
+	snapshot, err := merkle.ReadSnapshot(t.Context(), manager.snapshotPathForCodebase(codebase))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestSyncIndexLargeRemovalQuarantinesBeforeDelete(t *testing.T) {
 		t.Fatalf("reindex calls = %d, want 0 before quarantine release", got)
 	}
 
-	snapshot, err := merkle.ReadSnapshot(manager.snapshotPathForCodebase(indexed))
+	snapshot, err := merkle.ReadSnapshot(t.Context(), manager.snapshotPathForCodebase(indexed))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}

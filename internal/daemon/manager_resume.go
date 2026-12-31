@@ -343,6 +343,7 @@ func (manager *Manager) resumableCheckpointKind(
 ) resumeCheckpointKind {
 	legacyDigest := manager.legacyDigestForCodebase(codebase.ID)
 	stagingSnapshot := merkle.LoadOptionalSnapshotForConfig(
+		ctx,
 		manager.stagingMerklePath(codebase.ID),
 		configDigest,
 		legacyDigest,

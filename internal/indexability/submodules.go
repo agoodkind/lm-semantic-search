@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/internal/gitworktree"
 )
 
@@ -131,7 +133,7 @@ func normalizeSubmoduleToken(value string) string {
 }
 
 func parseGitmodules(ctx context.Context, path string, baseRel string) []submoduleDecl {
-	data, err := os.ReadFile(path)
+	data, err := fileio.Run(ctx, "indexability.parseGitmodules", path, os.ReadFile)
 	if err != nil {
 		return nil
 	}

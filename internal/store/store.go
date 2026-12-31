@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/activity"
 	"goodkind.io/lm-semantic-search/internal/model"
 )
@@ -32,7 +34,7 @@ func EnsureDir(path string) error {
 
 // ReadRegistry reads the persisted codebase registry file.
 func ReadRegistry(path string) (model.RegistryFile, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileio.ReadFile("store.ReadRegistry", path)
 	if err != nil {
 		slog.Error("read registry file failed", "path", path, "err", err)
 		return model.RegistryFile{}, fmt.Errorf("read registry file %s: %w", path, err)
@@ -203,7 +205,7 @@ func writeTempFileContents(
 // syncFileDirectory flushes the directory entry so the rename itself survives a
 // host crash, not just the bytes the renamed file holds.
 func syncFileDirectory(directoryPath string, description string) error {
-	directoryFile, err := os.Open(directoryPath)
+	directoryFile, err := fileio.Open("store.syncFileDirectory", directoryPath)
 	if err != nil {
 		slog.Error(
 			"open directory failed",
@@ -372,7 +374,7 @@ func WriteJobEvents(path string, events []model.JobEvent) error {
 // ReadJobEventsLatest replays the JSONL journal and keeps each complete latest
 // event so compaction preserves its event name and timestamp.
 func ReadJobEventsLatest(path string) (map[string]model.JobEvent, error) {
-	file, err := os.Open(path)
+	file, err := fileio.Open("store.ReadJobEventsLatest", path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return map[string]model.JobEvent{}, nil
@@ -424,7 +426,7 @@ func ReadJobEvents(path string) (map[string]model.Job, error) {
 
 // ReadChunks reads one persisted codebase chunk file.
 func ReadChunks(path string) ([]model.StoredChunk, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileio.ReadFile("store.ReadChunks", path)
 	if err != nil {
 		slog.Error("read chunk file failed", "path", path, "err", err)
 		return nil, fmt.Errorf("read chunk file %s: %w", path, err)

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/internal/model"
 )
 
@@ -151,7 +153,12 @@ func (manager *Manager) classifyTrackedPath(
 	}
 
 	isDir := false
-	if info, statErr := os.Stat(canonicalPath); statErr == nil {
+	if info, statErr := fileio.Stat(
+		ctx,
+		"daemon.classifyTrackedPath",
+		canonicalPath,
+		os.Stat,
+	); statErr == nil {
 		isDir = info.IsDir()
 	}
 

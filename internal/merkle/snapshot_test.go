@@ -79,7 +79,7 @@ func TestLoadSnapshotForConfigMissingFileReportsAbsenceWithoutClaimingFailure(t 
 	missingPath := filepath.Join(t.TempDir(), "missing.json")
 	logs := captureDefaultLogger(t)
 
-	snapshot, err := LoadSnapshotForConfig(missingPath, "sha256:request", "")
+	snapshot, err := LoadSnapshotForConfig(t.Context(), missingPath, "sha256:request", "")
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want one wrapping os.ErrNotExist", err)
 	}
@@ -117,7 +117,7 @@ func TestLoadSnapshotForConfigUnparseableFileReportsFailure(t *testing.T) {
 
 	logs := captureDefaultLogger(t)
 
-	snapshot, err := LoadSnapshotForConfig(corruptPath, "sha256:request", "")
+	snapshot, err := LoadSnapshotForConfig(t.Context(), corruptPath, "sha256:request", "")
 	if err == nil {
 		t.Fatal("err = nil, want the parse failure")
 	}
@@ -149,7 +149,7 @@ func TestLoadSnapshotForConfigMismatchedDigestReportsItsOwnCause(t *testing.T) {
 		t.Fatalf("WriteSnapshot returned error: %v", err)
 	}
 
-	_, err := LoadSnapshotForConfig(path, "sha256:digest-b", "")
+	_, err := LoadSnapshotForConfig(t.Context(), path, "sha256:digest-b", "")
 	if !errors.Is(err, ErrConfigDigestMismatch) {
 		t.Fatalf("err = %v, want one wrapping ErrConfigDigestMismatch", err)
 	}
@@ -168,7 +168,7 @@ func TestLoadSnapshotForConfigMatchingDigest(t *testing.T) {
 		t.Fatalf("WriteSnapshot returned error: %v", err)
 	}
 
-	loaded, err := LoadSnapshotForConfig(path, "sha256:digest-a", "")
+	loaded, err := LoadSnapshotForConfig(t.Context(), path, "sha256:digest-a", "")
 	if err != nil {
 		t.Fatalf("LoadSnapshotForConfig returned error: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestLoadSnapshotForConfigMismatchedDigest(t *testing.T) {
 		t.Fatalf("WriteSnapshot returned error: %v", err)
 	}
 
-	loaded, _ := LoadSnapshotForConfig(path, "sha256:digest-b", "")
+	loaded, _ := LoadSnapshotForConfig(t.Context(), path, "sha256:digest-b", "")
 	if loaded.ConfigDigest != "sha256:digest-b" {
 		t.Fatalf("ConfigDigest = %q, want fresh sha256:digest-b", loaded.ConfigDigest)
 	}
@@ -214,7 +214,7 @@ func TestLoadSnapshotForConfigLegacyAcceptDigest(t *testing.T) {
 		t.Fatalf("WriteSnapshot returned error: %v", err)
 	}
 
-	loaded, err := LoadSnapshotForConfig(path, "sha256:request", "sha256:request")
+	loaded, err := LoadSnapshotForConfig(t.Context(), path, "sha256:request", "sha256:request")
 	if err != nil {
 		t.Fatalf("LoadSnapshotForConfig returned error: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestLoadSnapshotForConfigLegacyRejectsOnMismatch(t *testing.T) {
 		t.Fatalf("WriteSnapshot returned error: %v", err)
 	}
 
-	loaded, _ := LoadSnapshotForConfig(path, "sha256:request", "sha256:other")
+	loaded, _ := LoadSnapshotForConfig(t.Context(), path, "sha256:request", "sha256:other")
 	if len(loaded.Files) != 0 {
 		t.Fatalf("Files = %#v, want empty due to legacy digest mismatch", loaded.Files)
 	}

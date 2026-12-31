@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/internal/gitworktree"
 	"goodkind.io/lm-semantic-search/internal/merkle"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -99,7 +101,12 @@ func hashSampledWorktreeFiles(
 	var firstReadErr error
 
 	for _, relativePath := range sampledPaths {
-		data, err := os.ReadFile(filepath.Join(worktreeRoot, relativePath))
+		data, err := fileio.Run(
+			ctx,
+			"daemon.hashSampledWorktreeFiles",
+			filepath.Join(worktreeRoot, relativePath),
+			os.ReadFile,
+		)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

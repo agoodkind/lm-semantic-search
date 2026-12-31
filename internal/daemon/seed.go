@@ -54,7 +54,7 @@ func (manager *Manager) resolveSeed(
 	}
 
 	snapshotPath := manager.stagingMerklePath(codebaseID)
-	seed := merkle.LoadOptionalSnapshotForConfig(snapshotPath, configDigest, legacyDigest)
+	seed := merkle.LoadOptionalSnapshotForConfig(ctx, snapshotPath, configDigest, legacyDigest)
 	resumed, reason := manager.canResumeStaging(ctx, job.CanonicalPath, seed, semanticReady)
 	if resumed {
 		decision := seedDecision{

@@ -188,6 +188,7 @@ func (manager *Manager) loadLiveCheckpoint(
 ) liveCheckpoint {
 	snapshotPath := manager.snapshotPathForCodebase(codebase)
 	snapshot, err := merkle.LoadSnapshotForConfig(
+		ctx,
 		snapshotPath,
 		configDigest,
 		manager.legacyDigestForCodebase(codebase.ID),
