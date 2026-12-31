@@ -73,7 +73,7 @@ func (harness *harness) requireCurrentPathOnly(directory string, current string,
 	harness.t.Helper()
 
 	snapshotPath := harness.indexStatusAt(directory).GetCodebase().GetMerkleSnapshotPath()
-	snapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
+	snapshot, err := merkle.ReadSnapshot(harness.t.Context(), snapshotPath)
 	if err != nil {
 		harness.t.Fatalf("read the live Merkle snapshot %s after the %s: %v", snapshotPath, step, err)
 	}

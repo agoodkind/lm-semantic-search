@@ -130,7 +130,7 @@ include bootstrap.mk
 # Distinguish local builds from releases even at a release tag.
 GO_BUILD_LDFLAGS += -X $(GKLOG_VPKG).Version=dev-$(GIT_VERSION)
 
-build install release: | daemon-entitlements-signer
+build install release release-package: | daemon-entitlements-signer
 
 # Check the compiled daemon before signing and the archives before publication.
 .PHONY: verify-release-binaries verify-release-archives
