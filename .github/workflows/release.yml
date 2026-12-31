@@ -3,68 +3,97 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: release-.-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
-  release:
-    uses: agoodkind/go-makefile/.github/workflows/_release.yml@main
+  tag:
+    uses: agoodkind/go-makefile/.github/workflows/_tag.yml@main
+    permissions:
+      contents: read
+    with:
+      submodules: recursive
+      # Keep this list in sync with ci.yml release_platforms.
+      platforms: "darwin/arm64 linux/amd64 linux/arm64"
+
+  compile:
+    needs: tag
+    uses: agoodkind/go-makefile/.github/workflows/_build.yml@main
+    permissions:
+      contents: read
+    with:
+      cgo: true
+      apt_packages: llvm
+      submodules: recursive
+      release_tag: ${{ needs.tag.outputs.tag }}
+      platforms: ${{ needs.tag.outputs.platforms }}
+
+  package:
+    needs: [tag, compile]
+    uses: agoodkind/go-makefile/.github/workflows/_package.yml@main
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      submodules: recursive
+      require_darwin_codesign: true
+      release_tag: ${{ needs.tag.outputs.tag }}
+      platforms: ${{ needs.tag.outputs.platforms }}
+      archive_format: ${{ needs.tag.outputs.archive_format }}
+
+  dmg:
+    needs: [tag, package]
+    uses: agoodkind/go-makefile/.github/workflows/_dmg.yml@main
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      platforms: ${{ needs.tag.outputs.platforms }}
+      layout: >-
+        {
+          "name": "lm-semantic-search",
+          "binaries": {
+            "lm-semantic-search": "lm-semantic-search",
+            "lm-semantic-search-mcp": "lm-semantic-search-mcp",
+            "lm-semantic-search-daemon": "lm-semantic-search-daemon"
+          }
+        }
+
+  publish:
+    needs: [tag, package, dmg]
+    uses: agoodkind/go-makefile/.github/workflows/_publish.yml@main
     permissions:
       contents: write
       id-token: write
       attestations: write
     secrets: inherit
     with:
-      cgo: true
-      apt_packages: llvm
       submodules: recursive
+      release_tag: ${{ needs.tag.outputs.tag }}
+      platforms: ${{ needs.tag.outputs.platforms }}
+      archive_format: ${{ needs.tag.outputs.archive_format }}
+      checksums_file: ${{ needs.tag.outputs.checksums_file }}
+      additional_artifacts: darwin-images
       binary: lm-semantic-search-daemon
-      # Keep this list in sync with ci.yml release_platforms.
-      platforms: "darwin/arm64 linux/amd64 linux/arm64"
 
   auto-update-debian:
     name: Auto Update Debian Trixie
-    needs: release
+    needs: publish
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 30
     permissions:
       attestations: read
       contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Install system dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install --yes --no-install-recommends \
-            build-essential \
-            ca-certificates \
-            curl \
-            gh \
-            git \
-            libpcre2-dev \
-            llvm \
-            pkg-config \
-            tar \
-            xz-utils \
-            zlib1g-dev
-      - uses: actions/checkout@v7
+      - uses: agoodkind/go-makefile/.github/actions/setup-debian@main
         with:
-          fetch-depth: 0
-          persist-credentials: false
+          packages: build-essential curl gh libpcre2-dev llvm pkg-config xz-utils zlib1g-dev
           submodules: recursive
-      - uses: actions/setup-go@v7
-        with:
-          cache: false
-          go-version-file: go.mod
-      # The container runs every step as root, and root reads files that the
-      # offline suite makes unreadable to test failed worktree builds. The
-      # suite and the update test run as an unprivileged user instead.
-      - name: Create unprivileged build user
-        run: |
-          useradd --create-home builder
-          chown -R builder:builder "$GITHUB_WORKSPACE"
-      - name: Test offline runtime
-        run: runuser -u builder -- env HOME=/home/builder make offline-live
-      - name: Test automatic update
-        run: runuser -u builder -- env HOME=/home/builder go run ./cmd/ci-auto-update
+      - uses: ./.github/actions/test-debian-update
