@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"goodkind.io/lm-semantic-search/internal/fileio"
 )
 
 const gitdirPrefix = "gitdir:"
@@ -208,7 +210,10 @@ func linkedWorktreeAdminDir(commonDir string, worktreeRoot string) string {
 		return ""
 	}
 
-	entries, err := os.ReadDir(filepath.Join(commonDir, "worktrees"))
+	entries, err := fileio.ReadDir(
+		"gitworktree.linkedWorktreeAdminDir",
+		filepath.Join(commonDir, "worktrees"),
+	)
 	if err != nil {
 		return ""
 	}
@@ -277,7 +282,10 @@ func SiblingWorktreeRoots(commonDir string) []string {
 		addRoot(root)
 	}
 
-	entries, err := os.ReadDir(filepath.Join(commonDir, "worktrees"))
+	entries, err := fileio.ReadDir(
+		"gitworktree.SiblingWorktreeRoots",
+		filepath.Join(commonDir, "worktrees"),
+	)
 	if err == nil {
 		for _, entry := range entries {
 			if !entry.IsDir() {
@@ -401,7 +409,7 @@ func parseHead(gitDirPath string) (branch string, detached bool, head string) {
 // unreadable pointer as "not a worktree here" rather than a hard error, so no
 // error value is surfaced.
 func readTrimmed(path string) (string, bool) {
-	data, err := os.ReadFile(path)
+	data, err := fileio.ReadFile("gitworktree.readTrimmed", path)
 	if err != nil {
 		return "", false
 	}

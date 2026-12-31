@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"github.com/rjeczalik/notify"
 	"goodkind.io/lm-semantic-search/internal/gitworktree"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -243,7 +245,7 @@ func (watcher *Watcher) dispatch(ctx context.Context, event notify.EventInfo) {
 		return
 	}
 
-	info, statErr := os.Lstat(path)
+	info, statErr := fileio.Stat(ctx, "daemon.dispatch", path, os.Lstat)
 	if statErr == nil && info.IsDir() {
 		// A directory event; the recursive watch already covers its files,
 		// and the contained files raise their own events.

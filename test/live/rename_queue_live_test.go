@@ -434,7 +434,7 @@ func renameQueueSnapshot(t *testing.T, liveHarness *harness, path string) merkle
 	if err != nil {
 		t.Fatalf("get index for %s: %v", path, err)
 	}
-	snapshot, err := merkle.ReadSnapshot(response.GetCodebase().GetMerkleSnapshotPath())
+	snapshot, err := merkle.ReadSnapshot(t.Context(), response.GetCodebase().GetMerkleSnapshotPath())
 	if err != nil {
 		t.Fatalf("read snapshot for %s: %v", path, err)
 	}

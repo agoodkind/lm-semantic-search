@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/internal/indexability"
 )
 
@@ -55,7 +57,7 @@ func Discover(
 		}
 
 		currentDir := filepath.Join(absoluteRoot, filepath.FromSlash(relativeDir))
-		entries, readErr := os.ReadDir(currentDir)
+		entries, readErr := fileio.Run(ctx, "discovery.Discover", currentDir, os.ReadDir)
 		if readErr != nil {
 			slog.ErrorContext(ctx, "read directory failed", "path", currentDir, "err", readErr)
 			return fmt.Errorf("read directory %s: %w", currentDir, readErr)

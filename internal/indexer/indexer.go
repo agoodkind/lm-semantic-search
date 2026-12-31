@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/gksyntax/chunk"
 	"goodkind.io/lm-semantic-search/internal/discovery"
 	"goodkind.io/lm-semantic-search/internal/indexability"
@@ -208,7 +210,7 @@ func (runner *Runner) IndexOne(
 		return statResult, nil
 	}
 
-	data, err := os.ReadFile(fullPath)
+	data, err := fileio.Run(ctx, "indexer.IndexOne", fullPath, os.ReadFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			slog.DebugContext(ctx, "source file absent; converging to removal", "path", fullPath)
@@ -252,7 +254,7 @@ func (runner *Runner) statEligibility(
 	relativePath string,
 ) (processedFile, bool, error) {
 	fullPath := filepath.Join(root, relativePath)
-	info, err := os.Stat(fullPath)
+	info, err := fileio.Stat(ctx, "indexer.statEligibility", fullPath, os.Stat)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.ErrorContext(ctx, "stat source file failed", "path", fullPath, "err", err)
@@ -422,7 +424,7 @@ func (runner *Runner) ingestFile(
 		return nil
 	}
 
-	data, err := os.ReadFile(fullPath)
+	data, err := fileio.Run(ctx, "indexer.ingestFile", fullPath, os.ReadFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			slog.DebugContext(

@@ -109,7 +109,7 @@ func TestForcedRebuildAdmissionHaltPreservesLiveSnapshot(t *testing.T) {
 		newCodeItemSource(manager.runner, manager.indexability, codebaseID, repoPath, cfg),
 	)
 
-	after, err := merkle.ReadSnapshot(manager.merklePath(codebaseID))
+	after, err := merkle.ReadSnapshot(t.Context(), manager.merklePath(codebaseID))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestDeltaAdmissionHaltDoesNotWriteOffendingFile(t *testing.T) {
 		t.Fatalf("live reindex calls = %v, want none for offending file", calls)
 	}
 
-	snapshot, err := merkle.ReadSnapshot(manager.merklePath(codebase.ID))
+	snapshot, err := merkle.ReadSnapshot(t.Context(), manager.merklePath(codebase.ID))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}

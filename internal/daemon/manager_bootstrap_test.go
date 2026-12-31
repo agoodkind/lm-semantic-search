@@ -320,7 +320,7 @@ func TestRunBootstrapReusesLiveCollectionVectors(t *testing.T) {
 		t.Fatalf("PromoteStaging calls = %v, want [%s]", promoted, canonical)
 	}
 
-	if _, err := merkle.ReadSnapshot(manager.merklePath(codebaseID)); err != nil {
+	if _, err := merkle.ReadSnapshot(t.Context(), manager.merklePath(codebaseID)); err != nil {
 		t.Fatalf("ReadSnapshot returned error after promotion: %v", err)
 	}
 }
@@ -552,7 +552,7 @@ func TestRunBootstrapResumesSkippingEmbeddedFiles(t *testing.T) {
 		t.Fatalf("embedded files = %v, want %v (a.go must be skipped via checkpoint)", got, want)
 	}
 
-	finalSnapshot, err := merkle.ReadSnapshot(manager.merklePath(codebaseID))
+	finalSnapshot, err := merkle.ReadSnapshot(t.Context(), manager.merklePath(codebaseID))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}
@@ -710,7 +710,7 @@ func TestRunBootstrapSemanticPromotionFailureLeavesLiveMerkleUnchanged(t *testin
 		t.Fatalf("job state = %q, want failed", completed.State)
 	}
 
-	after, err := merkle.ReadSnapshot(manager.merklePath(codebaseID))
+	after, err := merkle.ReadSnapshot(t.Context(), manager.merklePath(codebaseID))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}

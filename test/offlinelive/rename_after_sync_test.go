@@ -122,7 +122,7 @@ func (harness *harness) requireInodeEntryPerFile(directory string, job string) {
 	harness.t.Helper()
 
 	snapshotPath := harness.indexStatusAt(directory).GetCodebase().GetMerkleSnapshotPath()
-	snapshot, err := merkle.ReadSnapshot(snapshotPath)
+	snapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 	if err != nil {
 		harness.t.Fatalf("read the live Merkle snapshot %s after the %s: %v", snapshotPath, job, err)
 	}
@@ -184,7 +184,7 @@ func (harness *harness) waitForRenameConverge(directory string, destination stri
 	for {
 		status := harness.indexStatusAt(directory)
 		snapshotPath := status.GetCodebase().GetMerkleSnapshotPath()
-		snapshot, err := merkle.ReadSnapshot(snapshotPath)
+		snapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 		if err != nil {
 			harness.t.Fatalf("read the live Merkle snapshot %s after the rename: %v", snapshotPath, err)
 		}

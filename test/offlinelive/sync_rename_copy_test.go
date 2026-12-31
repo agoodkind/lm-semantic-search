@@ -53,7 +53,7 @@ func TestSweepSyncCopiesRenamedSource(t *testing.T) {
 		t.Fatalf("The embedder received %d inputs during the sweep sync of the rename. The test expected 0 inputs.", embedded)
 	}
 	snapshotPath := harness.indexStatusAt(directory).GetCodebase().GetMerkleSnapshotPath()
-	snapshot, err := merkle.ReadSnapshot(snapshotPath)
+	snapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 	if err != nil {
 		t.Fatalf("read the live Merkle snapshot %s after the sweep sync: %v", snapshotPath, err)
 	}

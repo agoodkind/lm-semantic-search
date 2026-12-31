@@ -1102,7 +1102,7 @@ func TestRunDeltaSyncCheckpointsPerFile(t *testing.T) {
 	}
 
 	snapshotPath := filepath.Join(cfg.MerkleDir, codebase.ID+".json")
-	snapshot, err := merkle.ReadSnapshot(snapshotPath)
+	snapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}
@@ -1472,7 +1472,7 @@ func TestRunDeltaSyncConvergesDeletedFileToRemoval(t *testing.T) {
 	}
 
 	snapshotPath := filepath.Join(cfg.MerkleDir, codebase.ID+".json")
-	snapshot, err := merkle.ReadSnapshot(snapshotPath)
+	snapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}
@@ -1684,7 +1684,7 @@ func TestRunDeltaSyncInvalidatesSnapshotOnConfigChange(t *testing.T) {
 	}
 
 	snapshotPath := filepath.Join(cfg.MerkleDir, codebase.ID+".json")
-	firstSnapshot, err := merkle.ReadSnapshot(snapshotPath)
+	firstSnapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}
@@ -1706,7 +1706,7 @@ func TestRunDeltaSyncInvalidatesSnapshotOnConfigChange(t *testing.T) {
 
 	waitForCodebaseStatus(t, manager, repoPath, model.CodebaseStatusIndexed)
 
-	secondSnapshot, err := merkle.ReadSnapshot(snapshotPath)
+	secondSnapshot, err := merkle.ReadSnapshot(t.Context(), snapshotPath)
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}

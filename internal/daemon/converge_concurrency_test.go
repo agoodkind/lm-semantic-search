@@ -1054,7 +1054,7 @@ func TestConvergeCopyChunksFiresOnRename(t *testing.T) {
 		t.Fatalf("converge_copy_chunks_total moved by %d, want 1", delta)
 	}
 
-	snapshot, err := merkle.ReadSnapshot(manager.merklePath(codebaseID))
+	snapshot, err := merkle.ReadSnapshot(t.Context(), manager.merklePath(codebaseID))
 	if err != nil {
 		t.Fatalf("ReadSnapshot returned error: %v", err)
 	}

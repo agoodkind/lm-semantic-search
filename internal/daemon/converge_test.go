@@ -840,7 +840,10 @@ func TestConvergePathsPersistsSuccessfulPathBeforeLaterError(t *testing.T) {
 		t.Fatalf("Reindex calls = %d, want 1", got)
 	}
 
-	checkpoint, readErr := merkle.ReadSnapshot(manager.snapshotPathForCodebase(codebase))
+	checkpoint, readErr := merkle.ReadSnapshot(
+		t.Context(),
+		manager.snapshotPathForCodebase(codebase),
+	)
 	if readErr != nil {
 		t.Fatalf("ReadSnapshot after later error: %v", readErr)
 	}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"github.com/git-pkgs/gitignore"
 	"goodkind.io/lm-semantic-search/internal/gitworktree"
 )
@@ -357,13 +359,28 @@ func (r *Resolver) buildRules(ctx context.Context, codebaseID string, root strin
 // priority order git-pkgs matches in: global excludes, the project ignore, the
 // built-in content denylist, then the repo info/exclude. Both buildRules and
 // IgnoreSources seed from here so the walk's pruning is identical in both.
+func addIgnoreFile(ctx context.Context, matcher *gitignore.Matcher, path, base string) {
+	_, err := fileio.Run(
+		ctx,
+		"indexability.ignore",
+		path,
+		func(source string) (bool, error) {
+			matcher.AddFromFile(source, base)
+			return true, nil
+		},
+	)
+	if err != nil {
+		slog.DebugContext(ctx, "ignore read canceled", "err", err)
+	}
+}
+
 func seedMatcher(ctx context.Context, commonDir string) *gitignore.Matcher {
 	matcher := gitignore.New("")
 	addGlobalExcludes(ctx, matcher)
-	matcher.AddFromFile(contextIgnorePath(ctx), "")
+	addIgnoreFile(ctx, matcher, contextIgnorePath(ctx), "")
 	matcher.AddPatterns([]byte(strings.Join(contentBuiltinPatterns, "\n")), "")
 	if commonDir != "" {
-		matcher.AddFromFile(filepath.Join(commonDir, "info", "exclude"), "")
+		addIgnoreFile(ctx, matcher, filepath.Join(commonDir, "info", "exclude"), "")
 	}
 
 	return matcher
@@ -479,7 +496,7 @@ func addGitignoreFiles(
 		}
 
 		currentDir := filepath.Join(root, filepath.FromSlash(relDir))
-		entries, err := os.ReadDir(currentDir)
+		entries, err := fileio.Run(ctx, "indexability.addGitignoreFiles", currentDir, os.ReadDir)
 		if err != nil {
 			slog.WarnContext(
 				ctx,
@@ -494,7 +511,7 @@ func addGitignoreFiles(
 		}
 
 		gitignorePath := filepath.Join(currentDir, ".gitignore")
-		matcher.AddFromFile(gitignorePath, relDir)
+		addIgnoreFile(ctx, matcher, gitignorePath, relDir)
 		sources = append(sources, gitignorePath)
 		// Git only reads .gitmodules at a repo root: the codebase root, or an
 		// allowlisted submodule's own root whose nested submodules it declares.
@@ -594,7 +611,7 @@ func contextIgnorePath(ctx context.Context) string {
 // reads the default ~/.config/git/ignore location, lowest priority first.
 func addGlobalExcludes(ctx context.Context, matcher *gitignore.Matcher) {
 	for _, path := range globalExcludePaths(ctx) {
-		matcher.AddFromFile(path, "")
+		addIgnoreFile(ctx, matcher, path, "")
 	}
 }
 
@@ -621,7 +638,7 @@ func globalExcludePaths(ctx context.Context) []string {
 // first git config file that declares it, or empty when none does.
 func excludesFileFromConfig(ctx context.Context) string {
 	for _, configPath := range gitConfigPaths(ctx) {
-		if value := readExcludesFileKey(configPath); value != "" {
+		if value := readExcludesFileKey(ctx, configPath); value != "" {
 			return expandHome(value)
 		}
 	}
@@ -648,8 +665,8 @@ func gitConfigPaths(ctx context.Context) []string {
 
 // readExcludesFileKey returns the core.excludesFile value from a git config
 // file, or empty when the file or key is absent.
-func readExcludesFileKey(configPath string) string {
-	data, err := os.ReadFile(configPath)
+func readExcludesFileKey(ctx context.Context, configPath string) string {
+	data, err := fileio.Run(ctx, "indexability.readExcludesFileKey", configPath, os.ReadFile)
 	if err != nil {
 		return ""
 	}

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"goodkind.io/lm-semantic-search/internal/fileio"
+
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/config"
 	"goodkind.io/lm-semantic-search/internal/merkle"
@@ -45,7 +47,7 @@ func (manager *Manager) searchProfiles(
 	repo model.Codebase,
 	request codeQuery,
 ) ([]model.StoredChunk, error) {
-	root, err := os.OpenRoot(repo.CanonicalPath)
+	root, err := fileio.Run(ctx, "searchProfiles", repo.CanonicalPath, os.OpenRoot)
 	if err != nil {
 		slog.ErrorContext(ctx, "open search root", "err", err)
 
@@ -149,7 +151,7 @@ func (reader profileReader) read(
 				continue
 			}
 
-			data, readErr := reader.root.ReadFile(path)
+			data, readErr := fileio.Run(ctx, "profileReader.read", path, reader.root.ReadFile)
 			current[path] = readErr == nil &&
 				checkpoint.snapshot.Files[path] == merkle.ContentHash(data)
 		}
