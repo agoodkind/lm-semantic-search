@@ -1,0 +1,19 @@
+name: Test offline indexing and automatic updates
+description: Run the Debian release tests as an unprivileged user so unreadable files cause permission errors.
+runs:
+  using: composite
+  steps:
+    - name: Create the test account
+      shell: bash
+      run: useradd --create-home builder
+    - name: Give the test account ownership of the checkout
+      shell: bash
+      run: chown -R builder:builder "$GITHUB_WORKSPACE"
+    - name: Test offline runtime
+      shell: bash
+      run: runuser -u builder -- env HOME=/home/builder make offline-live
+    - name: Test automatic update
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: runuser -u builder -- env HOME=/home/builder go run ./cmd/ci-auto-update
