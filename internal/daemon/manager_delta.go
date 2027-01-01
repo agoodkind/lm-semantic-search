@@ -40,19 +40,6 @@ type deltaPlan struct {
 	handled  bool
 }
 
-// deltaOutcome reports what happened inside a runDeltaSync step.
-// fallback=true tells the caller to drop to full Replace. handled=true
-// means the step terminated the job (failed, cancelled, or progressed
-// normally and the caller should not run later steps). progressed=true means
-// the step changed the working set (an item embedded or removed), which is
-// what makes a checkpoint write worthwhile; a skipped item leaves it false so
-// the per-item loop does not rewrite an unchanged snapshot.
-type deltaOutcome struct {
-	fallback   bool
-	handled    bool
-	progressed bool
-}
-
 type deltaState struct {
 	plan         deltaPlan
 	snapshotPath string
@@ -866,16 +853,16 @@ func (manager *Manager) applyDeltaChanges(
 		SkippedPending:    0,
 	}
 
+	pending := manager.newFileBatch(state)
+
 	for index, relativePath := range changed {
 		if err := ctx.Err(); err != nil {
 			manager.updateJobCancelled(ctx, job.ID)
 			return result, deltaOutcome{fallback: false, handled: true, progressed: false}
 		}
 
-		_, forced := state.forced[relativePath]
-		if seedHash, present := state.plan.seedSnapshot.Files[relativePath]; present && !forced &&
-			seedHash == state.plan.currentSnapshot.Files[relativePath] {
-			state.working[relativePath] = seedHash
+		if state.unchanged(relativePath) {
+			state.working[relativePath] = state.plan.seedSnapshot.Files[relativePath]
 			processed, reused, embedded, dropped, loaded := state.chunkSplit()
 			manager.reportDeltaProgress(
 				job.ID,
@@ -897,9 +884,13 @@ func (manager *Manager) applyDeltaChanges(
 			continue
 		}
 
-		outcome := manager.handleChangedFile(ctx, job, state, relativePath, &result)
+		outcome, waiting := manager.processFile(ctx, job, state, changed, index, &result, pending)
 		if outcome.fallback || outcome.handled {
 			return result, outcome
+		}
+
+		if waiting {
+			continue
 		}
 
 		// A skipped item changes nothing in the working set, so rewriting the
