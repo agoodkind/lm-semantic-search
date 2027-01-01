@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"slices"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/internal/offlinemodel"
 )
 
@@ -86,7 +88,9 @@ func (runtime *inProcessONNXRuntime) embed(
 	rows := make([]batchRow, 0, min(maxBatchRows, len(texts)))
 
 	for index, text := range texts {
+		endtokenize := indexmetrics.Start("local.tokenize", "bytes", len(text))
 		encoded, err := runtime.encode(ctx, text)
+		endtokenize()
 		if err != nil {
 			return nil, err
 		}
@@ -135,6 +139,14 @@ func embedRows(
 		}
 
 		input := packRows(rows[:count])
+		tokens := 0
+
+		for _, row := range rows[:count] {
+			tokens += row.tokenCount
+		}
+
+		indexmetrics.Record("local.input", "tokens", tokens, 0)
+		indexmetrics.Record("local.padding", "tokens", len(input.ids)-tokens, 0)
 		output, err := run(ctx, input)
 		if err != nil {
 			return err

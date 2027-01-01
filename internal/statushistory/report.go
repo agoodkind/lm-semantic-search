@@ -1040,7 +1040,12 @@ func recordUnits(record map[string]json.RawMessage) map[string]string {
 }
 
 func isCounter(name string) bool {
+	if strings.HasPrefix(name, "indexing.") {
+		return strings.HasSuffix(name, "_total")
+	}
+
 	definition, found := metricDefinitions[name]
+
 	return found && definition.kind == metricKindCounter
 }
 

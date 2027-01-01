@@ -10,28 +10,54 @@ import (
 	"goodkind.io/lm-semantic-search/internal/semantic"
 )
 
-// BenchmarkStageReindexAddFiles measures 24 file writes and promotion.
-// Each iteration starts with 4096 rows and reuses all precomputed vectors.
 func BenchmarkStageReindexAddFiles(b *testing.B) {
+	for _, size := range []int{512, 4096} {
+		for _, replace := range []bool{false, true} {
+			if replace {
+				b.Run(
+					fmt.Sprintf("rows=%d/grouped", size),
+					func(b *testing.B) { benchmarkChanges(b, size, true, true) },
+				)
+			}
+
+			b.Run(
+				fmt.Sprintf("rows=%d/replace=%t", size, replace),
+				func(b *testing.B) { benchmarkChanges(b, size, replace, false) },
+			)
+		}
+	}
+}
+
+func benchmarkChanges(b *testing.B, seedCount int, replace, grouped bool) {
 	const (
-		seedCount     = 4096
 		addedFiles    = 24
 		chunksPerFile = 4
 		dimensions    = 768
-		totalRows     = seedCount + addedFiles*chunksPerFile
 	)
+	totalRows := seedCount + addedFiles*chunksPerFile
+	want := totalRows
+	if replace {
+		want = seedCount
+	}
+
 	source := rand.New(rand.NewPCG(1, 2))
 	reuse := make(map[string]model.ReuseVector, totalRows)
 
 	rows := make([]model.StoredChunk, totalRows)
+
 	for index := range rows {
 		vector := make([]float32, dimensions)
+
 		for position := range vector {
 			vector[position] = source.Float32() - 0.5
 		}
 
 		content := fmt.Sprintf("const Value = %d", index)
 		path := "seed.go"
+		if replace && index < addedFiles*chunksPerFile {
+			path = fmt.Sprintf("file-%d.go", index/chunksPerFile)
+		}
+
 		if index >= seedCount {
 			path = fmt.Sprintf("file-%d.go", (index-seedCount)/chunksPerFile)
 		}
@@ -44,7 +70,15 @@ func BenchmarkStageReindexAddFiles(b *testing.B) {
 	root := b.TempDir()
 	stage := func(store *Store, chunks []model.StoredChunk) {
 		b.Helper()
-		removal := semantic.RemovePaths([]string{chunks[0].RelativePath})
+		var paths []string
+
+		for _, chunk := range chunks {
+			if len(paths) == 0 || paths[len(paths)-1] != chunk.RelativePath {
+				paths = append(paths, chunk.RelativePath)
+			}
+		}
+
+		removal := semantic.RemovePaths(paths)
 		if err := store.StageReindex(
 			ctx,
 			root,
@@ -73,8 +107,12 @@ func BenchmarkStageReindexAddFiles(b *testing.B) {
 		stage(store, rows[:seedCount])
 		b.StartTimer()
 
-		for start := seedCount; start < totalRows; start += chunksPerFile {
-			stage(store, rows[start:start+chunksPerFile])
+		if grouped {
+			stage(store, rows[seedCount:])
+		} else {
+			for start := seedCount; start < totalRows; start += chunksPerFile {
+				stage(store, rows[start:start+chunksPerFile])
+			}
 		}
 
 		if err := store.PromoteStaging(ctx, root); err != nil {
@@ -82,8 +120,8 @@ func BenchmarkStageReindexAddFiles(b *testing.B) {
 		}
 
 		b.StopTimer()
-		if count, err := store.Count(ctx, root); err != nil || count != totalRows {
-			b.Fatalf("promoted %d rows, want %d: %v", count, totalRows, err)
+		if count, err := store.Count(ctx, root); err != nil || int(count) != want {
+			b.Fatalf("promoted %d rows, want %d: %v", count, want, err)
 		}
 
 		b.StartTimer()

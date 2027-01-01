@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
+
+	"goodkind.io/lm-semantic-search/indexmetrics"
 
 	"goodkind.io/lm-semantic-search/embedding"
 	"goodkind.io/lm-semantic-search/internal/config"
@@ -47,20 +50,7 @@ func (store *Store) Reindex(
 		return semantic.ErrCollectionMissing
 	}
 
-	embedded, err := store.embedRows(ctx, addedOrModifiedChunks, reuse)
-	if err != nil {
-		emitProgress(progress, emptyRowEmbedding(embedded.batches))
-		return err
-	}
-
-	if err := stored.mutate(removal, embedded.rows, true); err != nil {
-		emitProgress(progress, emptyRowEmbedding(embedded.batches))
-		return err
-	}
-
-	emitProgress(progress, embedded)
-
-	return nil
+	return store.writeRows(ctx, stored, addedOrModifiedChunks, removal, progress, reuse)
 }
 
 // StageReindex applies changed chunks and removals to a staging collection.
@@ -82,14 +72,38 @@ func (store *Store) StageReindex(
 		return err
 	}
 
+	return store.writeRows(ctx, stored, chunks, removal, progress, reuse)
+}
+
+func (store *Store) writeRows(
+	ctx context.Context,
+	stored *collection,
+	chunks []model.StoredChunk,
+	removal semantic.Removal,
+	progress func(semantic.Progress),
+	reuse map[string]model.ReuseVector,
+) error {
+	started := time.Now()
 	embedded, err := store.embedRows(ctx, chunks, reuse)
-	if err != nil {
-		emitProgress(progress, emptyRowEmbedding(embedded.batches))
-		return err
+	if err == nil {
+		endWrite := indexmetrics.Start("storage.upsert", "rows", len(embedded.rows))
+		err = stored.mutate(removal, embedded.rows, !stored.staging)
+		endWrite()
 	}
 
-	if err := stored.mutate(removal, embedded.rows, false); err != nil {
+	rows := len(embedded.rows)
+	indexmetrics.Write(
+		"local",
+		started,
+		rows,
+		rows-embedded.reused,
+		embedded.reused,
+		embedded.dropped,
+		err,
+	)
+	if err != nil {
 		emitProgress(progress, emptyRowEmbedding(embedded.batches))
+
 		return err
 	}
 
@@ -307,7 +321,9 @@ func (store *Store) embedRows(
 			embedding.BatchResult,
 			error,
 		) {
+			endembed := indexmetrics.Start("local.embed", "inputs", len(texts))
 			vectors, embedErr := provider.EmbedBatch(batchContext, texts)
+			endembed()
 			if embedErr != nil {
 				return vectors, fmt.Errorf("embed local vector batch: %w", embedErr)
 			}

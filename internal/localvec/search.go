@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/internal/model"
 	"goodkind.io/lm-semantic-search/internal/semantic"
 )
@@ -101,11 +103,14 @@ func (store *Store) searchRows(
 		return nil, semantic.ErrCollectionMissing
 	}
 
+	endquery := indexmetrics.Start("local.query", "queries", 1)
 	normalizedQuery, err := store.embedQuery(ctx, collectionName, query)
+	endquery()
 	if err != nil {
 		return nil, err
 	}
 
+	defer indexmetrics.Start("local.lookup", "queries", 1)()
 	resultLimit := effectiveLimit(limit)
 	var scored []scoredRow
 	if collectionSize <= exactSearchThreshold {

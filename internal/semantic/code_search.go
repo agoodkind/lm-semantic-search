@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"github.com/milvus-io/milvus/client/v3/milvusclient"
 	milvusstore "goodkind.io/lm-semantic-search/collection/milvus"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -73,7 +75,9 @@ func (service *Service) searchCollection(
 		return nil, ErrCollectionMissing
 	}
 
+	endQuery := indexmetrics.Start("milvus.query", "queries", 1)
 	queryVector, err := service.embedder.Embed(ctx, service.queryTextForEmbedding(query))
+	endQuery()
 	if err != nil {
 		slog.ErrorContext(ctx, "embed query failed", "peer", peerInfo.String(), "err", err)
 
@@ -106,6 +110,7 @@ func (service *Service) searchCollectionWithVector(
 		return nil, err
 	}
 
+	defer indexmetrics.Start("milvus.lookup", "queries", 1)()
 	hits, err := service.collectionStore().SearchExpression(
 		ctx,
 		milvusstore.ExpressionSearch{

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"sync"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/internal/model"
 	"goodkind.io/lm-semantic-search/internal/semantic"
 	"goodkind.io/lm-semantic-search/internal/vectorindex"
@@ -504,14 +506,18 @@ func (stored *collection) persistLocked(rows []row) error {
 		return errors.New("cannot persist an empty local vector collection without dimensions")
 	}
 
+	endrebuild := indexmetrics.Start("local.rebuild", "rows", len(rewritten))
 	vectorIndex, err := buildVectorIndex(rewritten, dimensions)
+	endrebuild()
 	if err != nil {
 		slog.Error("build local vector index failed", "collection", stored.name, "err", err)
 
 		return err
 	}
 
+	endrewrite := indexmetrics.Start("local.rewrite", "rows", len(rewritten))
 	tempPath, err := writeCollectionDirectory(stored.path, rewritten, vectorIndex)
+	endrewrite()
 	if err != nil {
 		vectorIndex.Close()
 		slog.Error(

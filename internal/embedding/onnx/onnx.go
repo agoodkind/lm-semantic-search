@@ -21,6 +21,8 @@ import (
 	"sync"
 	"unsafe"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/embedding"
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/clock"
@@ -333,8 +335,10 @@ func (runtime *inProcessONNXRuntime) run(
 	ctx context.Context,
 	input batchTensors,
 ) ([]float32, error) {
+	endWait := indexmetrics.Start("local.wait", "inputs", input.rows)
 	select {
 	case runtime.runs <- struct{}{}:
+		endWait()
 		defer func() { <-runtime.runs }()
 	case <-ctx.Done():
 		return nil, fmt.Errorf("wait for ONNX inference: %w", ctx.Err())
@@ -359,6 +363,7 @@ func (runtime *inProcessONNXRuntime) run(
 		useTokenTypeIDs = 1
 	}
 
+	endRun := indexmetrics.Start("local.inference", "inputs", input.rows)
 	result := C.lms_onnx_run(
 		runtime.session,
 		(*C.int64_t)(unsafe.Pointer(&input.ids[0])),
@@ -374,6 +379,7 @@ func (runtime *inProcessONNXRuntime) run(
 		(*C.char)(unsafe.Pointer(&errorBuffer[0])),
 		C.size_t(len(errorBuffer)),
 	)
+	endRun()
 	if result != 0 {
 		err := fmt.Errorf("%w %q: %s", errInference, preset.Name, cErrorMessage(errorBuffer))
 		slog.ErrorContext(ctx, "ONNX inference failed", "model", preset.Name, "err", err)

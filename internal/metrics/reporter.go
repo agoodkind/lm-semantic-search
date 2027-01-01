@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"runtime"
 	"time"
+
+	"goodkind.io/lm-semantic-search/indexmetrics"
 )
 
 // reportMessage is the slog message that every periodic counter line
@@ -66,10 +68,11 @@ func emit(ctx context.Context) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 
-	slog.LogAttrs(
-		ctx,
-		slog.LevelInfo,
-		reportMessage,
+	samples := indexmetrics.Snapshot()
+	const fixedFields = 39
+	attrs := make([]slog.Attr, 0, fixedFields+len(samples))
+	attrs = append(
+		attrs,
 		slog.Int64("embed_batches_total", snapshot.EmbedBatchesTotal),
 		slog.Int64("embed_batches_failed", snapshot.EmbedBatchesFailed),
 		slog.Int64("embed_vectors_total", snapshot.EmbedVectorsTotal),
@@ -130,4 +133,13 @@ func emit(ctx context.Context) {
 		slog.Uint64("heap_inuse_bytes", mem.HeapInuse),
 		slog.Uint64("num_gc", uint64(mem.NumGC)),
 	)
+	units := map[string]string{}
+
+	for _, sample := range samples {
+		attrs = append(attrs, slog.Int64(sample.Name, sample.Value))
+		units[sample.Name] = sample.Unit
+	}
+
+	attrs = append(attrs, slog.Any("units", units))
+	slog.LogAttrs(ctx, slog.LevelInfo, reportMessage, attrs...)
 }

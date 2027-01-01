@@ -15,6 +15,7 @@ func (manager *Manager) handleChangedFile(
 	state deltaState,
 	relativePath string,
 	result *indexer.Result,
+	pending *fileBatch,
 ) deltaOutcome {
 	fileResult, err := state.source.indexOne(ctx, relativePath)
 	if err != nil {
@@ -46,6 +47,10 @@ func (manager *Manager) handleChangedFile(
 		}
 
 		return deltaOutcome{fallback: false, handled: false, progressed: false}
+	}
+
+	if pending != nil && !fileResult.RemovalOverride {
+		return manager.queueFile(ctx, job, state, relativePath, fileResult, pending)
 	}
 
 	if state.semantic {

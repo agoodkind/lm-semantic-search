@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"github.com/milvus-io/milvus/client/v3/milvusclient"
 	"goodkind.io/lm-semantic-search/collection"
 	milvusstore "goodkind.io/lm-semantic-search/collection/milvus"
@@ -53,6 +55,7 @@ func (service *Service) insertBatchWithIDs(
 ) (err error) {
 	ctx, done := spans.Open(ctx, "semantic.insertBatch")
 	defer done(&err)
+	defer indexmetrics.Start("storage.upsert", "rows", len(chunks))()
 
 	if err := validateInsertBatchCounts(
 		ctx,

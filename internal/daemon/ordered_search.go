@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/internal/fileio"
 
 	"goodkind.io/lm-semantic-search/internal/adapterr"
@@ -242,6 +244,7 @@ func orderedSearch(
 		request.limit = 10
 	}
 
+	defer indexmetrics.Start("search.ordered", "queries", 1)()
 	primary, cancel := primaryContext(ctx)
 	hits, firstErr := first.read(primary, request)
 	cancel()
@@ -256,6 +259,7 @@ func orderedSearch(
 	}
 
 	if firstErr != nil {
+		indexmetrics.Record("search.primary_failure", "queries", 1, 0)
 		slog.WarnContext(ctx, "primary search failed", "err", firstErr)
 		hits = nil
 	}
@@ -265,7 +269,9 @@ func orderedSearch(
 		return hits[:request.limit], nil
 	}
 
+	endSupplement := indexmetrics.Start("search.supplement", "queries", 1)
 	extras, err := supplement(ctx, request, hits, second, coverage, firstErr == nil)
+	endSupplement()
 	if err != nil {
 		if !retrySearch(ctx, err) {
 			return nil, err
@@ -292,6 +298,8 @@ func orderedSearch(
 
 		return nil, err
 	}
+
+	indexmetrics.Record("search.supplemental", "hits", max(0, len(extras)-len(hits)), 0)
 
 	return extras, nil
 }

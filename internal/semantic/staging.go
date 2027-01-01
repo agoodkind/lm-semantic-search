@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
+
+	"goodkind.io/lm-semantic-search/indexmetrics"
 
 	"goodkind.io/lm-semantic-search/embedding"
 	"goodkind.io/lm-semantic-search/internal/adapterr"
@@ -355,6 +358,7 @@ func (service *Service) insertChunksBatched(
 	totalEmbeddingBatches := len(embeddingPacks)
 	totalInsertBatches := 0
 	current := initialInsertProgress(phase, totalEmbeddingBatches)
+	defer recordWrite(time.Now(), &current, &err)
 	var refusedEmptyInputs int32
 	var newCollectionLease CollectionLease
 	defer func() {
@@ -431,6 +435,18 @@ func (service *Service) insertChunksBatched(
 	logChunksWritten(ctx, collectionName, totalInsertBatches, current)
 
 	return nil
+}
+
+func recordWrite(started time.Time, current *Progress, err *error) {
+	indexmetrics.Write(
+		"milvus",
+		started,
+		int(current.CollectionRowsWritten),
+		int(current.ChunksEmbedded),
+		int(current.ChunksReused),
+		int(current.ChunksDropped),
+		*err,
+	)
 }
 
 func logChunksWritten(

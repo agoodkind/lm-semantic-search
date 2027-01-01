@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
+
+	"goodkind.io/lm-semantic-search/indexmetrics"
 
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/model"
@@ -125,6 +128,17 @@ func (manager *Manager) SearchCode(
 }
 
 func (manager *Manager) queryIndex(
+	ctx context.Context,
+	request codeQuery,
+) ([]model.StoredChunk, error) {
+	started := time.Now()
+	results, err := manager.searchBackend(ctx, request)
+	indexmetrics.Search(string(manager.reportedVectorBackend()), started, len(results), err)
+
+	return results, err
+}
+
+func (manager *Manager) searchBackend(
 	ctx context.Context,
 	request codeQuery,
 ) ([]model.StoredChunk, error) {
