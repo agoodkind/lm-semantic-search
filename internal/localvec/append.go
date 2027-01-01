@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/internal/semantic"
 	"goodkind.io/lm-semantic-search/internal/vectorindex"
 )
@@ -71,6 +73,7 @@ func (stored *collection) canAppendLocked(removal semantic.Removal, added []row)
 // Lock stored.mutex before calling appendLocked.
 func (stored *collection) appendLocked(added []row) error {
 	keys := stored.keysLocked()
+	defer indexmetrics.Start("local.append", "rows", len(added))()
 	appended := cloneRows(added)
 
 	for index := range appended {

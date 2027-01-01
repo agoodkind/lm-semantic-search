@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	"goodkind.io/lm-semantic-search/embedding"
 	"goodkind.io/lm-semantic-search/internal/config"
 	"goodkind.io/lm-semantic-search/internal/metrics"
@@ -307,7 +309,9 @@ func (store *Store) embedRows(
 			embedding.BatchResult,
 			error,
 		) {
+			endembed := indexmetrics.Start("local.embed", "inputs", len(texts))
 			vectors, embedErr := provider.EmbedBatch(batchContext, texts)
+			endembed()
 			if embedErr != nil {
 				return vectors, fmt.Errorf("embed local vector batch: %w", embedErr)
 			}

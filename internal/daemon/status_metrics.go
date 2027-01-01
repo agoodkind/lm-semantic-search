@@ -5,6 +5,8 @@ import (
 	"sort"
 	"time"
 
+	"goodkind.io/lm-semantic-search/indexmetrics"
+
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
 	"goodkind.io/lm-semantic-search/internal/jobscheduler"
 	"goodkind.io/lm-semantic-search/internal/metrics"
@@ -159,6 +161,10 @@ func buildStatusMetrics(
 ) []*pb.Metric {
 	var list []*pb.Metric
 
+	for _, sample := range indexmetrics.Snapshot() {
+		list = append(list, intMetric("indexing", sample.Name, sample.Value, sample.Unit))
+	}
+
 	if daemon != nil {
 		list = append(
 			list,
@@ -230,9 +236,35 @@ func buildStatusMetrics(
 		list = append(list, indexingMetrics(daemon.Codebases)...)
 		list = append(list, activitySourceMetrics(daemon.Scheduler.Activity)...)
 		list = append(list, activityCountMetrics(daemon)...)
+		list = appendQueueAge(list, daemon, now)
 	}
 
 	return append(list, processReuseMetrics(snapshot.EmbedReuseTotals)...)
+}
+
+func appendQueueAge(list []*pb.Metric, daemon *StatusSnapshot, now time.Time) []*pb.Metric {
+	var oldest time.Time
+
+	for _, job := range daemon.ActiveJobs {
+		if job.State == model.JobStateQueued && !job.StartedAt.IsZero() &&
+			(oldest.IsZero() || job.StartedAt.Before(oldest)) {
+			oldest = job.StartedAt
+		}
+	}
+
+	if !oldest.IsZero() {
+		list = append(
+			list,
+			intMetric(
+				statusGroupActivity,
+				"activity.oldest_queued_job_age_s",
+				max(0, int64(now.Sub(oldest)/time.Second)),
+				unitSeconds,
+			),
+		)
+	}
+
+	return list
 }
 
 func processMetrics(snapshot metrics.Snapshot) []*pb.Metric {
