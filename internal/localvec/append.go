@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"goodkind.io/lm-semantic-search/indexmetrics"
 
@@ -72,6 +73,10 @@ func (stored *collection) canAppendLocked(removal semantic.Removal, added []row)
 
 // Lock stored.mutex before calling appendLocked.
 func (stored *collection) appendLocked(added []row) error {
+	if stored.journals() {
+		return stored.persistLocked(append(slices.Clone(stored.rows), added...))
+	}
+
 	keys := stored.keysLocked()
 	defer indexmetrics.Start("local.append", "rows", len(added))()
 	appended := cloneRows(added)

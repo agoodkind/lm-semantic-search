@@ -254,7 +254,11 @@ func (store *Store) ListCollections(ctx context.Context) ([]string, error) {
 			continue
 		}
 
-		metadataPath := filepath.Join(store.root, name, metadataFileName)
+		metadataPath, pathErr := metadataPathFor(filepath.Join(store.root, name))
+		if pathErr != nil {
+			return nil, pathErr
+		}
+
 		if _, statErr := os.Stat(metadataPath); statErr != nil {
 			continue
 		}

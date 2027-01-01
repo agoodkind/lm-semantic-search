@@ -166,6 +166,7 @@ func (store *Store) PromoteStaging(
 		live.index.Close()
 	}
 
+	live.journal = journal{count: 0, bytes: 0}
 	live.rows = staging.rows
 	live.reuseRows = staging.reuseRows
 	live.keys = staging.keys

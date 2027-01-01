@@ -23,6 +23,7 @@ const (
 )
 
 type collection struct {
+	journal    journal
 	name       string
 	path       string
 	mutex      sync.RWMutex
@@ -38,6 +39,7 @@ type collection struct {
 
 func newCollection(name string, path string) *collection {
 	return &collection{
+		journal:    journal{count: 0, bytes: 0},
 		name:       name,
 		path:       path,
 		mutex:      sync.RWMutex{},
@@ -284,6 +286,7 @@ func (stored *collection) drop() error {
 		return fmt.Errorf("remove local vector collection %s: %w", stored.path, err)
 	}
 
+	stored.journal = journal{count: 0, bytes: 0}
 	stored.rows = nil
 	stored.reuseRows = nil
 	stored.keys = nil
@@ -317,24 +320,9 @@ func (stored *collection) loadLocked() error {
 		return fmt.Errorf("local vector collection %s is not a directory", stored.path)
 	}
 
-	metadataPath := filepath.Join(stored.path, metadataFileName)
-	rows, metadataExists, healed, err := readRows(metadataPath)
+	rows, err := stored.readSnapshot()
 	if err != nil {
 		return err
-	}
-
-	if !metadataExists {
-		return fmt.Errorf("local vector collection %s has no metadata sidecar", stored.name)
-	}
-
-	if err := assignLabels(rows); err != nil {
-		return err
-	}
-
-	if healed {
-		if err := rewriteRows(metadataPath, rows); err != nil {
-			return err
-		}
 	}
 
 	dimensions, err := vectorDimensions(rows)
@@ -376,13 +364,52 @@ func (stored *collection) loadLocked() error {
 	}
 
 	stored.rows = rows
-	stored.reuseRows = buildReuseRowIndex(rows)
 	stored.index = vectorIndex
 	stored.dimensions = indexDimensions
+	if err := stored.replay(); err != nil {
+		stored.discardLoadedLocked()
+		slog.Error("replay local vector journal failed", "collection", stored.name, "err", err)
+
+		return fmt.Errorf("replay local vector journal: %w", err)
+	}
+
+	stored.reuseRows = buildReuseRowIndex(stored.rows)
 	stored.exists = true
 	stored.loaded = true
 
 	return nil
+}
+
+func (stored *collection) readSnapshot() ([]row, error) {
+	metadataPath, err := metadataPathFor(stored.path)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, metadataExists, healed, err := readRows(metadataPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if !metadataExists {
+		return nil, journalError("missing collection metadata", os.ErrNotExist)
+	}
+
+	if err := assignLabels(rows); err != nil {
+		return nil, err
+	}
+
+	if healed && filepath.Base(metadataPath) == snapshotName {
+		return nil, errJournal
+	}
+
+	if healed {
+		if err := rewriteRows(metadataPath, rows); err != nil {
+			return nil, err
+		}
+	}
+
+	return rows, nil
 }
 
 func readVectorIndex(
@@ -513,19 +540,36 @@ func (stored *collection) persistLocked(rows []row) error {
 		return err
 	}
 
-	// A failed write must never expose uncommitted graph changes.
-	committed := false
-	defer func() {
-		if !committed && stored.index == vectorIndex {
-			stored.discardLoadedLocked()
+	if err := stored.saveChanges(rewritten, vectorIndex); err != nil {
+		if stored.index != vectorIndex {
+			vectorIndex.Close()
 		}
-	}()
 
+		stored.discardLoadedLocked()
+
+		return err
+	}
+
+	if stored.index != nil && stored.index != vectorIndex {
+		stored.index.Close()
+	}
+
+	stored.rows = rewritten
+	stored.reuseRows = buildReuseRowIndex(rewritten)
+	stored.keys = nil
+	stored.index = vectorIndex
+	stored.dimensions = dimensions
+	stored.exists = true
+	stored.loaded = true
+
+	return nil
+}
+
+func (stored *collection) compact(rewritten []row, vectorIndex *vectorindex.Index) error {
 	endrewrite := indexmetrics.Start("local.rewrite", "rows", len(rewritten))
 	tempPath, err := writeCollectionDirectory(stored.path, rewritten, vectorIndex)
 	endrewrite()
 	if err != nil {
-		vectorIndex.Close()
 		slog.Error(
 			"write local vector collection failed",
 			"collection",
@@ -539,8 +583,13 @@ func (stored *collection) persistLocked(rows []row) error {
 		return err
 	}
 
+	if err := syncDirectory(tempPath); err != nil {
+		_ = os.RemoveAll(tempPath)
+
+		return err
+	}
+
 	if err := replaceCollectionDirectory(tempPath, stored.path); err != nil {
-		vectorIndex.Close()
 		_ = os.RemoveAll(tempPath)
 		slog.Error(
 			"replace local vector collection failed",
@@ -555,20 +604,9 @@ func (stored *collection) persistLocked(rows []row) error {
 		return err
 	}
 
-	committed = true
-	if stored.index != nil && stored.index != vectorIndex {
-		stored.index.Close()
-	}
+	stored.journal = journal{count: 0, bytes: 0}
 
-	stored.rows = rewritten
-	stored.reuseRows = buildReuseRowIndex(rewritten)
-	stored.keys = nil
-	stored.index = vectorIndex
-	stored.dimensions = dimensions
-	stored.exists = true
-	stored.loaded = true
-
-	return nil
+	return syncDirectory(filepath.Dir(stored.path))
 }
 
 func buildVectorIndex(rows []row, dimensions int) (*vectorindex.Index, error) {
@@ -725,6 +763,10 @@ func replaceCollectionDirectory(source string, destination string) error {
 		)
 
 		return fmt.Errorf("install local vector collection %s: %w", destination, err)
+	}
+
+	if err := syncDirectory(filepath.Dir(destination)); err != nil {
+		return err
 	}
 
 	if err := os.RemoveAll(backupPath); err != nil {
