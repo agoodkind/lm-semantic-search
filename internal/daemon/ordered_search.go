@@ -299,6 +299,8 @@ func orderedSearch(
 		return nil, err
 	}
 
+	indexmetrics.Record("search.supplemental", "hits", max(0, len(extras)-len(hits)), 0)
+
 	return extras, nil
 }
 

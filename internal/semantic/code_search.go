@@ -75,7 +75,9 @@ func (service *Service) searchCollection(
 		return nil, ErrCollectionMissing
 	}
 
+	endQuery := indexmetrics.Start("milvus.query", "queries", 1)
 	queryVector, err := service.embedder.Embed(ctx, service.queryTextForEmbedding(query))
+	endQuery()
 	if err != nil {
 		slog.ErrorContext(ctx, "embed query failed", "peer", peerInfo.String(), "err", err)
 
