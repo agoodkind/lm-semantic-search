@@ -506,14 +506,20 @@ func (stored *collection) persistLocked(rows []row) error {
 		return errors.New("cannot persist an empty local vector collection without dimensions")
 	}
 
-	endrebuild := indexmetrics.Start("local.rebuild", "rows", len(rewritten))
-	vectorIndex, err := buildVectorIndex(rewritten, dimensions)
-	endrebuild()
+	vectorIndex, err := stored.updateGraph(rewritten, dimensions)
 	if err != nil {
 		slog.Error("build local vector index failed", "collection", stored.name, "err", err)
 
 		return err
 	}
+
+	// A failed write must never expose uncommitted graph changes.
+	committed := false
+	defer func() {
+		if !committed && stored.index == vectorIndex {
+			stored.discardLoadedLocked()
+		}
+	}()
 
 	endrewrite := indexmetrics.Start("local.rewrite", "rows", len(rewritten))
 	tempPath, err := writeCollectionDirectory(stored.path, rewritten, vectorIndex)
@@ -549,7 +555,8 @@ func (stored *collection) persistLocked(rows []row) error {
 		return err
 	}
 
-	if stored.index != nil {
+	committed = true
+	if stored.index != nil && stored.index != vectorIndex {
 		stored.index.Close()
 	}
 

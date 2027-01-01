@@ -29,6 +29,7 @@ const (
 	searchExpansion  = 128
 	levelFactor      = 0.25
 	fileFormat       = "lms-vectorindex-1"
+	updatedFormat    = "lms-vectorindex-2"
 )
 
 // ErrFormat reports malformed data even when the file format is recognized.
@@ -38,6 +39,8 @@ type vectorDigest [sha256.Size]byte
 
 // Index serializes every operation with one mutex.
 type Index struct {
+	inactive   int
+	updated    bool
 	mutex      sync.Mutex
 	graph      *hnsw.Graph[uint64]
 	dimensions int
@@ -59,6 +62,8 @@ func New(dimensions int) (*Index, error) {
 
 func newIndex(graph *hnsw.Graph[uint64], dimensions int) *Index {
 	return &Index{
+		inactive:    0,
+		updated:     false,
 		mutex:       sync.Mutex{},
 		graph:       graph,
 		dimensions:  dimensions,
@@ -103,8 +108,19 @@ func (index *Index) Add(key uint64, vector []float32) error {
 	node, found := index.nodeOfValue[vectorKey]
 	if !found {
 		node = key
-		index.graph.Add(hnsw.MakeNode(key, slices.Clone(vector)))
+
+		for {
+			if _, occupied := index.groups[node]; !occupied {
+				break
+			}
+
+			node++
+		}
+
+		index.graph.Add(hnsw.MakeNode(node, slices.Clone(vector)))
 		index.nodeOfValue[vectorKey] = node
+	} else if len(index.groups[node]) == 0 {
+		index.inactive--
 	}
 
 	index.groups[node] = append(index.groups[node], key)
@@ -126,7 +142,7 @@ func (index *Index) Search(vector []float32, count int) ([]uint64, []float32, er
 		return []uint64{}, []float32{}, nil
 	}
 
-	nodes := index.graph.Search(vector, count)
+	nodes := index.candidates(vector, count)
 
 	distances := make(map[uint64]float32, len(nodes))
 	for _, node := range nodes {
@@ -239,7 +255,12 @@ func codecError(operation string, err error) error {
 }
 
 func (index *Index) writeLocked(writer io.Writer) error {
-	if _, err := io.WriteString(writer, fileFormat); err != nil {
+	format := fileFormat
+	if index.updated {
+		format = updatedFormat
+	}
+
+	if _, err := io.WriteString(writer, format); err != nil {
 		return codecError("write format", err)
 	}
 
@@ -298,7 +319,7 @@ func read(reader *bufio.Reader) (*Index, error) {
 		return nil, codecError("read format", err)
 	}
 
-	if string(format) != fileFormat {
+	if string(format) != fileFormat && string(format) != updatedFormat {
 		return nil, fmt.Errorf("format %q", format)
 	}
 
@@ -322,6 +343,7 @@ func read(reader *bufio.Reader) (*Index, error) {
 	}
 
 	index := newIndex(graph, width)
+	index.updated = string(format) == updatedFormat
 	var nodeCount int64
 	if err := binary.Read(reader, binary.LittleEndian, &nodeCount); err != nil {
 		return nil, codecError("read group count", err)
@@ -355,6 +377,10 @@ func read(reader *bufio.Reader) (*Index, error) {
 			group = append(group, key)
 		}
 
+		if len(group) == 0 {
+			index.inactive++
+		}
+
 		index.groups[node] = group
 		index.nodeOfValue[digest(vector)] = node
 
@@ -378,6 +404,33 @@ func (index *Index) Close() {
 	index.groups = map[uint64][]uint64{}
 	index.nodeOfKey = map[uint64]uint64{}
 	index.nodeOfValue = map[vectorDigest]uint64{}
+}
+
+// Request at most twice as many candidates on a first pass.
+// Expand again if a query finds an unusually dense cluster of empty nodes.
+func (index *Index) candidates(vector []float32, count int) []hnsw.Node[uint64] {
+	size := index.graph.Len()
+	depth := min(count, size)
+	depth += min(index.inactive, depth, size-depth)
+
+	for {
+		nodes := index.graph.Search(vector, depth)
+		if index.inactive == 0 || depth == size || len(nodes) < depth {
+			return nodes
+		}
+
+		active := 0
+
+		for _, node := range nodes {
+			active += len(index.groups[node.Key])
+		}
+
+		if active >= count {
+			return nodes
+		}
+
+		depth += min(depth, size-depth)
+	}
 }
 
 func (index *Index) validateLocked(vector []float32) error {
