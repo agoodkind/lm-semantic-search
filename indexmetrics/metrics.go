@@ -28,7 +28,7 @@ var registry = struct {
 	stages: make(map[string]counter),
 }
 
-// Record adds one operation to the process totals.
+// Record updates process totals after one operation.
 //
 // Callers use fixed stage names and omit paths and query text.
 //
@@ -50,7 +50,7 @@ func Record(stage, unit string, items int, elapsed time.Duration) {
 
 // Start times one operation.
 //
-// Invoke the returned function once when the operation finishes.
+// Defer one call to its return value to record elapsed time on exit.
 //
 // Example measurement:
 //

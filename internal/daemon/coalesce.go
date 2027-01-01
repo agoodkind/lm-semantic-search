@@ -7,8 +7,8 @@ import (
 	"goodkind.io/lm-semantic-search/internal/model"
 )
 
-// Each replacement rebuilds the local search graph. Group nearby files and
-// advance their checkpoints together only after the store accepts the write.
+// LMS rebuilds a local search graph once per batch of modified files.
+// If a write fails, each file keeps its prior checkpoint.
 type fileBatch struct {
 	paths  []string
 	hashes []string
@@ -141,15 +141,13 @@ func (manager *Manager) processFile(
 	return outcome, false
 }
 
-// deltaOutcome reports what happened inside a runDeltaSync step.
-// fallback=true tells the caller to drop to full Replace. handled=true
-// means the step terminated the job (failed, cancelled, or progressed
-// normally and the caller should not run later steps). progressed=true means
-// the step changed the working set (an item embedded or removed), which is
-// what makes a checkpoint write worthwhile; a skipped item leaves it false so
-// the per-item loop does not rewrite an unchanged snapshot.
+// deltaOutcome tells LMS how to continue an incremental sync.
 type deltaOutcome struct {
-	fallback   bool
-	handled    bool
+	// LMS must rebuild an index when an incremental update cannot proceed.
+	fallback bool
+	// LMS stops processing a job after success, failure, or cancellation.
+	handled bool
+	// LMS saves a checkpoint after indexing or removing an item.
+	// Skipping an item leaves its checkpoint unchanged.
 	progressed bool
 }
