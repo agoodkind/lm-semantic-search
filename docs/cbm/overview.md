@@ -24,17 +24,15 @@ Graph building rides the semantic index and sync flow. When the daemon finishes 
 
 Graph building applies only to code codebases. Conversation and other document codebases do not get a graph.
 
-The graph store is reconciled against the same content signature the semantic index uses, so the graph tracks the indexed file set rather than a separate notion of freshness.
+LMS compares file paths and content hashes to decide whether a graph needs an update. Local and Milvus profiles can reuse a completed graph when their snapshots match, even when they use different embedding models.
 
 ## Concurrency and lifecycle contracts
 
-Three contracts keep the graph safe under concurrent daemon work, and each has an enforcing test in the daemon graph test suite:
+LMS starts one graph worker process at a time across both profiles. Each worker runs CBM sequentially in a private directory. LMS copies an existing database there for incremental updates. Queries can still read published data during construction.
 
-- One graph build per codebase at a time. A second build trigger for a codebase that is already building is skipped rather than run in parallel, so the same tree is not parsed twice into the same database.
-- A build slot is held until the underlying engine call actually finishes. If a build is cancelled or times out, the daemon detaches from the still-running engine call but keeps the codebase's build slot held until that call returns, so a new trigger cannot start a second build alongside the first.
-- Clearing waits for in-flight graph work. When a codebase is being cleared, the daemon waits for active graph operations on it to drain, refuses to open the engine for it during the clear, and then removes the database and its side files together. A graph operation that races a clear is rejected with a retryable conflict rather than resurrecting the cleared database.
+Workers report progress during extraction and resolution. Every progress report renews a five-minute deadline. LMS stops a stalled or canceled worker and waits for its exit before starting another build. Process exit releases native allocations.
 
-The daemon runs the engine with a single internal worker, which keeps engine work serialized per process.
+After a successful query against a staged graph, LMS preserves current architecture decisions and atomically replaces the published database. A failed worker leaves existing data available. Clearing a graph rejects new operations and waits for active operations to finish before removing database files.
 
 ## Querying the graph
 

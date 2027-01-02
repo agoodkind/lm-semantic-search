@@ -20,6 +20,7 @@ import (
 	"goodkind.io/gklog/correlation"
 	"goodkind.io/gklog/version"
 	pb "goodkind.io/lm-semantic-search/gen/go/lmsemanticsearch/v1"
+	"goodkind.io/lm-semantic-search/internal/cbm"
 	"goodkind.io/lm-semantic-search/internal/config"
 	"goodkind.io/lm-semantic-search/internal/daemon"
 	"goodkind.io/lm-semantic-search/internal/debugserver"
@@ -47,6 +48,27 @@ const (
 //
 //	1
 func Run() int {
+	if len(os.Args) > 1 && os.Args[1] == cbm.WorkerCommand {
+		ctx := context.Background()
+		done := make(chan error, 1)
+		goSafe(
+			ctx,
+			func() {
+				var signal [1]byte
+				_, err := os.Stdin.Read(signal[:])
+				done <- errors.Join(io.EOF, err)
+			},
+		)
+		goSafe(ctx, func() { done <- cbm.RunWorker(ctx, os.Args[2:]) })
+		if err := <-done; err != nil {
+			slog.Error("graph build failed", "err", err)
+
+			return exitCodeFailure
+		}
+
+		return exitCodeSuccess
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		if err := runVersion(os.Stdout); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -283,6 +305,7 @@ func serve(
 	}
 
 	defer closeManager(rootContext, manager)
+	manager.UseGraphWorker(cbm.Build)
 
 	runtimeContext, cancelRuntime := context.WithCancel(rootContext)
 	defer cancelRuntime()

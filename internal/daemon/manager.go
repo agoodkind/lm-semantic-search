@@ -104,6 +104,8 @@ type Manager struct {
 	graphEngines        map[string]*cbm.Engine
 	graphLifecycle      map[string]*graphLifecycleState
 	graphMutex          sync.Mutex
+	graphFiles          sync.RWMutex
+	graphWorker         *graphWorker
 	graphIndex          func(context.Context, *cbm.Engine, string, string) error
 	graphIndexHook      func()
 	lifecycleHook       CodebaseLifecycleHook
@@ -272,6 +274,8 @@ func initializeManager(
 		graphEngines:            map[string]*cbm.Engine{},
 		graphLifecycle:          map[string]*graphLifecycleState{},
 		graphMutex:              sync.Mutex{},
+		graphFiles:              sync.RWMutex{},
+		graphWorker:             nil,
 		graphIndex:              defaultGraphIndex,
 		graphIndexHook:          nil,
 		lifecycleHook:           nil,
