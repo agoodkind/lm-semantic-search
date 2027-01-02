@@ -30,7 +30,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            bootstrap.mk
       - name: Set up Linux CGO toolchain
         uses: agoodkind/go-makefile/.github/actions/setup-cgo-linux@main
         with:
