@@ -54,6 +54,9 @@ func (manager *Manager) GraphTool(
 		return "", err
 	}
 
+	manager.graphFiles.RLock()
+	defer manager.graphFiles.RUnlock()
+
 	engine, release, err := manager.graphEngine(ctx, codebaseID)
 	if err != nil {
 		var adapterErr *adapterr.AdapterError
@@ -444,7 +447,19 @@ func (manager *Manager) recordGraphIndexNonFatal(
 		manager.graphIndexHook()
 	}
 
-	err := manager.indexGraphNonFatal(ctx, codebaseID, canonicalPath, releaseIndex)
+	var err error
+	if manager.graphWorker != nil {
+		defer releaseIndex()
+		err = manager.buildGraph(ctx, codebaseID, canonicalPath, snapshotHash)
+		if err == nil {
+			return
+		}
+
+		slog.WarnContext(ctx, "graph worker failed", "project", codebaseID, "err", err)
+	} else {
+		err = manager.indexGraphNonFatal(ctx, codebaseID, canonicalPath, releaseIndex)
+	}
+
 	if err == nil {
 		manager.updateGraphState(ctx, codebaseID, model.GraphStateReady, snapshotHash)
 		return
