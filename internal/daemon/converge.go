@@ -464,7 +464,7 @@ func (manager *Manager) convergeUpsert(
 		return false
 	}
 
-	progress := manager.trackJobWrites(writeTotalsJobID(ctx), nil)
+	ctx, progress := manager.trackJobWrites(ctx, writeTotalsJobID(ctx), nil)
 	if upErr := manager.semantic.Reindex(
 		ctx,
 		root,

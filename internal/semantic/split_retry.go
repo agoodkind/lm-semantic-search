@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"slices"
 
+	"goodkind.io/lm-semantic-search/internal/batchprogress"
+
 	"goodkind.io/lm-semantic-search/embedding"
 	"goodkind.io/lm-semantic-search/internal/adapterr"
 	"goodkind.io/lm-semantic-search/internal/config"
@@ -64,7 +66,19 @@ func EmbedChunksSplittingOversize(
 	for len(queue) > 0 {
 		var nextQueue []model.StoredChunk
 
-		for _, chunkPack := range pack(queue) {
+		packs := pack(queue)
+		batchprogress.Plan(ctx, len(packs))
+
+		for _, chunkPack := range packs {
+			if len(chunkPack) == 0 {
+				continue
+			}
+
+			complete := batchprogress.Begin(
+				ctx,
+				chunkPack[0].RelativePath,
+				chunkPack[len(chunkPack)-1].RelativePath,
+			)
 			packResult, packErr := embedSplitRetryPack(
 				ctx,
 				chunkPack,
@@ -76,6 +90,7 @@ func EmbedChunksSplittingOversize(
 				return nil, nil, 0, packErr
 			}
 
+			complete()
 			keptChunks = append(keptChunks, packResult.keptChunks...)
 			keptVectors = append(keptVectors, packResult.keptVectors...)
 			nextQueue = append(nextQueue, packResult.retryChunks...)
