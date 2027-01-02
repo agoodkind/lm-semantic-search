@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 
+	"goodkind.io/lm-semantic-search/internal/batchprogress"
+
 	"goodkind.io/lm-semantic-search/internal/semantic"
 )
 
@@ -19,25 +21,52 @@ func writeTotalsJobID(ctx context.Context) string {
 
 // trackJobWrites counts each increase in one call's cumulative progress once.
 func (manager *Manager) trackJobWrites(
+	ctx context.Context,
 	jobID string,
 	next func(semantic.Progress),
-) func(semantic.Progress) {
+) (context.Context, func(semantic.Progress)) {
 	var reportedRows, reportedBatches int32
+	var current batchprogress.Event
 
-	return func(progress semantic.Progress) {
+	ctx = batchprogress.Observe(
+		ctx,
+		func(event batchprogress.Event) {
+			current = event
+			completed := safeInt32(event.Completed)
+			change := max(completed-reportedBatches, 0)
+			reportedBatches = max(reportedBatches, completed)
+			manager.recordJobWork(jobID, 0, int64(change), &event)
+		},
+	)
+
+	return ctx, func(progress semantic.Progress) {
 		rows := max(progress.CollectionRowsWritten-reportedRows, 0)
 		batches := max(progress.EmbeddingCallsCompleted-reportedBatches, 0)
 		reportedRows = max(reportedRows, progress.CollectionRowsWritten)
 		reportedBatches = max(reportedBatches, progress.EmbeddingCallsCompleted)
 		manager.addJobWriteTotals(jobID, int64(rows), int64(batches))
 		if next != nil {
+			if current.Planned > 0 {
+				progress.EmbeddingBatchesTotal = safeInt32(current.Planned)
+				progress.EmbeddingBatchesCompleted = safeInt32(current.Completed)
+			}
+
 			next(progress)
 		}
 	}
 }
 
 func (manager *Manager) addJobWriteTotals(jobID string, rows, batches int64) {
-	if jobID == "" || rows == 0 && batches == 0 {
+	manager.recordJobWork(jobID, rows, batches, nil)
+}
+
+func (manager *Manager) recordJobWork(
+	jobID string,
+	rows int64,
+	batches int64,
+	event *batchprogress.Event,
+) {
+	if jobID == "" || event == nil && rows == 0 && batches == 0 {
 		return
 	}
 
@@ -46,14 +75,21 @@ func (manager *Manager) addJobWriteTotals(jobID string, rows, batches int64) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	job, found := manager.jobs[jobID]
-	if !found || isTerminalJobState(job.State) || job.Progress.WriteTotals == nil {
+	if !found || isTerminalJobState(job.State) {
 		return
 	}
 
-	totals := *job.Progress.WriteTotals
-	totals.CollectionRowsWritten += rows
-	totals.EmbeddingBatchesCompleted += batches
-	job.Progress.WriteTotals = &totals
+	if event != nil {
+		reportBatch(&job, *event)
+	}
+
+	if job.Progress.WriteTotals != nil {
+		totals := *job.Progress.WriteTotals
+		totals.CollectionRowsWritten += rows
+		totals.EmbeddingBatchesCompleted += batches
+		job.Progress.WriteTotals = &totals
+	}
+
 	manager.jobs[jobID] = job
 	manager.journalJobProgressLocked(job)
 }

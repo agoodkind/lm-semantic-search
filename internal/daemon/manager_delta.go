@@ -142,7 +142,8 @@ func (manager *Manager) applyReindexForState(
 		previousSources = state.chunkCounts.reuseSources
 	}
 
-	progressFn := manager.trackJobWrites(
+	ctx, progressFn := manager.trackJobWrites(
+		ctx,
 		job.ID,
 		func(progress semantic.Progress) {
 			fileProcessed = progress.ChunksProcessed

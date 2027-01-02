@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"goodkind.io/lm-semantic-search/internal/batchprogress"
+
 	"goodkind.io/lm-semantic-search/indexmetrics"
 
 	"goodkind.io/lm-semantic-search/embedding"
@@ -355,6 +357,7 @@ func (service *Service) insertChunksBatched(
 	ctx = context.WithValue(ctx, embeddingCallCounterKey{}, embeddingCalls)
 
 	embeddingPacks := service.packForEmbedding(chunks, reuse)
+	batchprogress.Plan(ctx, providerRequests(embeddingPacks, reuse))
 	totalEmbeddingBatches := len(embeddingPacks)
 	totalInsertBatches := 0
 	current := initialInsertProgress(phase, totalEmbeddingBatches)
@@ -733,10 +736,15 @@ func (service *Service) embedChunkBatch(
 		}, nil
 	}
 
+	first := chunkBatch[missIndexes[0]].RelativePath
+	last := chunkBatch[missIndexes[len(missIndexes)-1]].RelativePath
+	complete := batchprogress.Begin(ctx, first, last)
 	result, err := service.embedMissedTexts(ctx, missTexts, reused)
 	if err != nil {
 		return chunkBatchEmbedding{}, err
 	}
+
+	complete()
 
 	for position, vectorIndex := range missIndexes {
 		// A skipped input carries a nil vector; the caller re-splits and retries that
