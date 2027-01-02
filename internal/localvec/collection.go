@@ -215,14 +215,18 @@ func (stored *collection) mutate(
 
 	kept, _ := removeRows(stored.rows, removal)
 
-	addedIDs := make(map[string]struct{}, len(added))
-	for _, candidate := range added {
-		addedIDs[candidate.ID] = struct{}{}
+	addedIDs := make(map[string]int, len(added))
+	for index, candidate := range added {
+		addedIDs[candidate.ID] = index
 	}
 
 	withoutReplaced := make([]row, 0, len(kept))
 	for _, candidate := range kept {
-		if _, found := addedIDs[candidate.ID]; found {
+		if index, found := addedIDs[candidate.ID]; found {
+			if !samePosition(candidate.chunk(0), added[index].chunk(0)) {
+				return conflictingChunk(candidate.ID)
+			}
+
 			continue
 		}
 
