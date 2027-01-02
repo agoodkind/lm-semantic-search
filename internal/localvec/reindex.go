@@ -293,7 +293,10 @@ func (store *Store) embedRows(
 		return result, err
 	}
 
-	splitChunks := store.splitLocalChunks(ctx, chunks)
+	splitChunks, err := uniqueChunks(store.splitLocalChunks(ctx, chunks))
+	if err != nil {
+		return result, err
+	}
 
 	result.rows = make([]row, 0, len(splitChunks))
 
@@ -313,10 +316,7 @@ func (store *Store) embedRows(
 	)
 
 	if len(missChunks) > 0 {
-		// EmbedChunksSplittingOversize re-splits and retries any chunk the endpoint
-		// rejects as oversized, so an OpenAI-compatible local embedder never drops a
-		// dense chunk; the offline ONNX embedder never rejects because the pre-split
-		// already kept every piece under the preset limit.
+		// Retry oversized inputs in smaller pieces.
 		pack := semantic.NewChunkPacker(
 			store.cfg.EmbeddingBatchSize,
 			store.cfg.EmbeddingBatchTokenBudget,
@@ -376,9 +376,11 @@ func (store *Store) embedRows(
 
 			result.rows = append(result.rows, stored)
 		}
+
+		err = result.mergeSplitRows()
 	}
 
-	return result, nil
+	return result, err
 }
 
 func (store *Store) splitLocalChunks(
