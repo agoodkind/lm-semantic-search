@@ -875,21 +875,10 @@ func DeduplicateChunks(chunks []model.StoredChunk) []model.StoredChunk {
 	for _, chunk := range chunks {
 		hasOverlap := false
 
-		for _, existingChunk := range keptChunks {
-			if existingChunk.RelativePath != chunk.RelativePath {
-				continue
-			}
-
-			overlapStart := maxInt32(existingChunk.StartLine, chunk.StartLine)
-			overlapEnd := minInt32(existingChunk.EndLine, chunk.EndLine)
-			if overlapStart > overlapEnd {
-				continue
-			}
-
-			overlapSize := overlapEnd - overlapStart + 1
-			chunkSize := chunk.EndLine - chunk.StartLine + 1
-			if chunkSize > 0 && float64(overlapSize)/float64(chunkSize) > 0.5 {
+		for i := range keptChunks {
+			if coversSearchResult(&keptChunks[i], &chunk) {
 				hasOverlap = true
+
 				break
 			}
 		}
@@ -900,6 +889,39 @@ func DeduplicateChunks(chunks []model.StoredChunk) []model.StoredChunk {
 	}
 
 	return keptChunks
+}
+
+func coversSearchResult(kept, candidate *model.StoredChunk) bool {
+	if kept.RelativePath != candidate.RelativePath {
+		return false
+	}
+
+	start := maxInt32(kept.StartLine, candidate.StartLine)
+	end := minInt32(kept.EndLine, candidate.EndLine)
+
+	if start > end {
+		return false
+	}
+
+	if kept.SplitPart == 0 && candidate.SplitPart == 0 {
+		overlap := end - start + 1
+		lines := candidate.EndLine - candidate.StartLine + 1
+
+		return overlap > lines/2
+	}
+
+	// Split pieces inherit their parent's lines. Compare byte offsets within
+	// one parent so repeated text at different positions stays searchable.
+	if kept.SplitPart > 0 && candidate.SplitPart > 0 &&
+		kept.StartLine == candidate.StartLine && kept.EndLine == candidate.EndLine {
+		offset := int(candidate.SplitPart) - int(kept.SplitPart)
+
+		return offset >= 0 && offset <= len(kept.Content) &&
+			strings.HasPrefix(kept.Content[offset:], candidate.Content)
+	}
+
+	// Different parents measure offsets from different starting points.
+	return strings.Contains(kept.Content, candidate.Content)
 }
 
 // normalizeExtensionFilter trims whitespace and prepends a leading dot when
