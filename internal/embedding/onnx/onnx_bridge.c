@@ -363,6 +363,20 @@ int lms_onnx_run(
         input_values[1],
         input_values[2],
     };
+    // Write directly into Go's output buffer while the synchronous call pins it.
+    int64_t output_shape[] = {shape[0], shape[1], (int64_t)embedding_dimension};
+    status = api->CreateTensorWithDataAsOrtValue(
+        session->memory_info,
+        output,
+        output_capacity * sizeof(float),
+        output_shape,
+        3,
+        ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+        &result
+    );
+    if (lms_onnx_status_error(api, status, error_buffer, error_buffer_length)) {
+        goto cleanup;
+    }
     status = api->Run(
         session->session,
         NULL,
@@ -474,7 +488,14 @@ int lms_onnx_run(
         )) {
         goto cleanup;
     }
-    memcpy(output, result_data, element_count * sizeof(float));
+    if (result_data != output) {
+        lms_onnx_plain_error(
+            "ONNX Runtime replaced the output buffer",
+            error_buffer,
+            error_buffer_length
+        );
+        goto cleanup;
+    }
     *output_count = element_count;
     failed = 0;
 

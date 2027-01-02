@@ -55,7 +55,7 @@ type inProcessONNXRuntime struct {
 	tokenizer *genericTokenizer
 	preset    offlinemodel.Preset
 	mutex     sync.Mutex // Protect the tokenizer while native inference runs independently.
-	runs      chan struct{}
+	runs      *runLimiter
 }
 
 // NewProvider returns the in-process ONNX provider for the offline model the
@@ -130,13 +130,18 @@ func initializeONNXRuntime(
 	// Concurrent runs share the session's worker pool. Reserve one caller
 	// per run and bound the number of simultaneous attention tensors.
 	const (
-		maxRuns     = 3
-		maxThreads  = 10
-		coresPerRun = 2
+		maxRuns                = 3
+		maxThreads             = 10
+		maxAppleSiliconThreads = 4
+		coresPerRun            = 2
 	)
 	cores := min(goruntime.GOMAXPROCS(0), goruntime.NumCPU())
 	runs := min(maxRuns, (cores+coresPerRun-1)/coresPerRun)
 	threads := min(maxThreads, cores-runs+1)
+	if goruntime.GOOS == "darwin" && goruntime.GOARCH == "arm64" {
+		// More workers cost CPU time during concurrent builds on Apple silicon.
+		threads = min(threads, maxAppleSiliconThreads)
+	}
 	session := C.lms_onnx_session_create(
 		modelPath,
 		C.int(threads),
@@ -165,7 +170,7 @@ func initializeONNXRuntime(
 		tokenizer: tokenizer,
 		preset:    preset,
 		mutex:     sync.Mutex{},
-		runs:      make(chan struct{}, runs),
+		runs:      newRunLimiter(runs, hostIdleSampler()),
 	}, nil
 }
 
@@ -337,9 +342,9 @@ func (runtime *inProcessONNXRuntime) run(
 ) ([]float32, error) {
 	endWait := indexmetrics.Start("local.wait", "inputs", input.rows)
 	select {
-	case runtime.runs <- struct{}{}:
+	case <-runtime.runs.available:
 		endWait()
-		defer func() { <-runtime.runs }()
+		defer runtime.runs.release()
 	case <-ctx.Done():
 		return nil, fmt.Errorf("wait for ONNX inference: %w", ctx.Err())
 	}
