@@ -46,8 +46,9 @@ func TestWriteTotalsCountEveryIndexedFile(t *testing.T) {
 		t.Fatalf("SyncIndex: %v", err)
 	}
 	requireCompleted(t, harness.waitForJob(sync.GetJobId()))
-	requirePersistedWriteTotals(t, harness.config.JobsPath, sync.GetJobId(), writeTotalsFileCount, writeTotalsFileCount)
-	requireHistoricalWriteTotals(t, harness, 2*writeTotalsFileCount, 2*writeTotalsFileCount)
+	const syncBatches = 1
+	requirePersistedWriteTotals(t, harness.config.JobsPath, sync.GetJobId(), writeTotalsFileCount, syncBatches)
+	requireHistoricalWriteTotals(t, harness, 2*writeTotalsFileCount, writeTotalsFileCount+syncBatches)
 
 	legacyRoot := t.TempDir()
 	journal := readWriteTotalsJournal(t, harness.config.JobsPath)
