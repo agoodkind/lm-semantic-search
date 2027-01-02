@@ -49,10 +49,6 @@ type Store struct {
 	declaredScalars sync.Map
 }
 
-type collectionLease struct{}
-
-func (collectionLease) Release() {}
-
 // New constructs an embedded vector store.
 func New(ctx context.Context, cfg config.Config) (*Store, error) {
 	var provider embedding.Provider
@@ -162,16 +158,17 @@ func (store *Store) Degraded() bool {
 	return !store.Available()
 }
 
-// AcquireCollection protects a local collection, which is always resident.
+// AcquireCollection protects a local index without loading it.
 func (store *Store) AcquireCollection(
 	ctx context.Context,
-	_ string,
+	name string,
 ) (semantic.CollectionLease, error) {
-	if err := operationContextError(ctx, "acquire local collection"); err != nil {
+	lease, err := store.pin(ctx, name, false)
+	if err != nil {
 		return nil, err
 	}
 
-	return collectionLease{}, nil
+	return lease, nil
 }
 
 // CollectionName returns the local collection name for a codebase path.
@@ -298,48 +295,21 @@ func (store *Store) recoverCollectionBackups() error {
 	return nil
 }
 
-// InspectCollection returns facts about a stored collection.
-func (store *Store) InspectCollection(
-	_ context.Context,
-	collectionName string,
-) (semantic.CollectionFacts, error) {
-	stored, err := store.collectionForName(collectionName, false)
-	if err != nil {
-		return semantic.CollectionFacts{}, err
-	}
-
-	count, exists, err := stored.rowCount()
-	if err != nil {
-		return semantic.CollectionFacts{}, err
-	}
-
-	if !exists {
-		return semantic.CollectionFacts{Exists: false, Rows: 0, RowsKnown: false}, nil
-	}
-
-	return semantic.CollectionFacts{Exists: true, Rows: count, RowsKnown: true}, nil
-}
-
 // DescribeScalarColumns reports the declared scalar columns of a stored local
 // collection. exists is false when the collection is absent. The local row
 // format has no schema. A collection with a recorded declaration reports the
 // columns of that declaration. Every other existing local collection reports
 // no scalar columns.
 func (store *Store) DescribeScalarColumns(
-	_ context.Context,
+	ctx context.Context,
 	collectionName string,
 ) ([]lmcollection.ScalarColumn, bool, error) {
-	stored, err := store.collectionForName(collectionName, false)
+	facts, err := store.InspectCollection(ctx, collectionName)
 	if err != nil {
 		return nil, false, err
 	}
 
-	_, exists, err := stored.rowCount()
-	if err != nil {
-		return nil, false, err
-	}
-
-	if !exists {
+	if !facts.Exists {
 		return nil, false, nil
 	}
 
@@ -363,18 +333,6 @@ func (store *Store) HasCollectionForPath(
 	return facts.Exists, nil
 }
 
-// HasStaging reports whether a codebase has a staging collection.
-func (store *Store) HasStaging(_ context.Context, codebasePath string) (bool, error) {
-	stored, err := store.collectionForName(store.CollectionName(codebasePath), true)
-	if err != nil {
-		return false, err
-	}
-
-	_, exists, err := stored.rowCount()
-
-	return exists, err
-}
-
 // ProbeHealth checks whether the embedded vector store is reachable right now by
 // reading its root directory, the resource every collection read and write goes
 // through. The daemon treats a nil return as proof the store answered and clears
@@ -392,40 +350,6 @@ func (store *Store) ProbeHealth(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// CollectionState reports whether a codebase collection exists and is loaded.
-func (store *Store) CollectionState(
-	ctx context.Context,
-	codebasePath string,
-) (exists bool, loaded bool, err error) {
-	exists, err = store.HasCollectionForPath(ctx, codebasePath)
-	return exists, true, err
-}
-
-// ObserveCollection reports local collections as always resident.
-func (store *Store) ObserveCollection(
-	ctx context.Context,
-	codebasePath string,
-) (semantic.CollectionObservation, error) {
-	facts, err := store.InspectCollection(ctx, store.CollectionName(codebasePath))
-	if err != nil {
-		return semantic.CollectionObservation{}, err
-	}
-
-	if !facts.Exists {
-		return semantic.CollectionObservation{
-			State:     semantic.CollectionStateAbsent,
-			Rows:      0,
-			RowsKnown: false,
-		}, nil
-	}
-
-	return semantic.CollectionObservation{
-		State:     semantic.CollectionStateReady,
-		Rows:      facts.Rows,
-		RowsKnown: facts.RowsKnown,
-	}, nil
 }
 
 // Drop removes a live collection.
@@ -500,10 +424,12 @@ func (store *Store) dropCollection(collectionName string, staging bool) error {
 	}
 
 	store.mutex.Lock()
-	if store.collections[key] == stored {
+	stored.mutex.Lock()
+	if store.collections[key] == stored && stored.pins == 0 {
 		delete(store.collections, key)
 	}
 
+	stored.mutex.Unlock()
 	store.mutex.Unlock()
 
 	return nil

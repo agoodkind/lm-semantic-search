@@ -125,9 +125,11 @@ func (stored *collection) appendLocked(added []row) error {
 	return nil
 }
 
-// After a failed append, the loaded index can include vectors that the
-// collection files do not include. The next access reads the files again.
+// Discard only in-memory state. The next access reads committed data from disk.
 func (stored *collection) discardLoadedLocked() {
+	stored.stopIdleLocked()
+	stored.idleRows = nil
+
 	if stored.index != nil {
 		stored.index.Close()
 		stored.index = nil
