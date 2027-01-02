@@ -10,42 +10,43 @@ concurrency:
 
 jobs:
   tag:
+    name: Version
     uses: agoodkind/go-makefile/.github/workflows/_tag.yml@main
     permissions:
       contents: read
     with:
       submodules: recursive
-      # Keep this list in sync with ci.yml release_platforms.
       platforms: "darwin/arm64 linux/amd64 linux/arm64"
 
   compile:
+    name: Build
     needs: tag
-    uses: agoodkind/go-makefile/.github/workflows/_build.yml@main
+    uses: agoodkind/go-makefile/.github/workflows/_build_cgo_deps.yml@main
     permissions:
       contents: read
+    secrets: inherit
     with:
-      cgo: true
       apt_packages: llvm
       submodules: recursive
+      require_darwin_codesign: true
       release_tag: ${{ needs.tag.outputs.tag }}
-      platforms: ${{ needs.tag.outputs.platforms }}
 
   package:
+    name: Package
     needs: [tag, compile]
-    uses: agoodkind/go-makefile/.github/workflows/_package.yml@main
+    uses: agoodkind/go-makefile/.github/workflows/_package_module.yml@main
     permissions:
       contents: read
       id-token: write
       attestations: write
-    secrets: inherit
     with:
       submodules: recursive
-      require_darwin_codesign: true
       release_tag: ${{ needs.tag.outputs.tag }}
       platforms: ${{ needs.tag.outputs.platforms }}
       archive_format: ${{ needs.tag.outputs.archive_format }}
 
   dmg:
+    name: macOS
     needs: [tag, package]
     uses: agoodkind/go-makefile/.github/workflows/_dmg.yml@main
     permissions:
@@ -66,6 +67,7 @@ jobs:
         }
 
   publish:
+    name: GitHub
     needs: [tag, package, dmg]
     uses: agoodkind/go-makefile/.github/workflows/_publish.yml@main
     permissions:
@@ -87,13 +89,12 @@ jobs:
     needs: publish
     runs-on: ubuntu-24.04
     container: debian:trixie
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       attestations: read
       contents: read
     steps:
       - uses: agoodkind/go-makefile/.github/actions/setup-debian@main
         with:
-          packages: build-essential curl gh libpcre2-dev llvm pkg-config xz-utils zlib1g-dev
-          submodules: recursive
-      - uses: ./.github/actions/test-debian-update
+          packages: curl gh libstdc++6 xz-utils zlib1g
+      - uses: agoodkind/go-makefile/.github/actions/test-auto-update@main
