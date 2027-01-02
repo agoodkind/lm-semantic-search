@@ -843,5 +843,7 @@ var contentBuiltinPatterns = []string{
 	"Gemfile.lock",
 	"composer.lock",
 	"poetry.lock",
+	"uv.lock",
+	"MODULE.bazel.lock",
 	"go.sum",
 }
