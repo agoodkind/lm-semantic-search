@@ -28,6 +28,160 @@ index af4fda31e41dbaa17383dc782afffbe8e08f4f5f..9b5c2dbc7aa7c4643694d89015077474
      cbm_arena_destroy(&result->arena);
      free(result);
  }
+diff --git a/internal/cbm/lsp/rust_lsp.c b/internal/cbm/lsp/rust_lsp.c
+index b12045ac61a538452a5099a7f1d9c9c7652dbc81..f92c474d7488b6a71568adcc98e18ce59c0936c1 100644
+--- a/internal/cbm/lsp/rust_lsp.c
++++ b/internal/cbm/lsp/rust_lsp.c
+@@ -5235,13 +5235,18 @@ void cbm_run_rust_lsp_with_manifest(CBMArena *arena, CBMFileResult *result, cons
+     const char *module_qn = result->module_qn ? result->module_qn : "rust";
+
+     CBMTypeRegistry reg;
+-    rust_build_registry_from_defs(arena, &reg, result, module_qn, root, source);
++    // Only synthetic and resolved calls outlive this file's type walk.
++    CBMArena scratch;
++    cbm_arena_init(&scratch);
++    int first_call = result->calls.count;
++    CBMResolvedCallArray resolved = {0};
++    rust_build_registry_from_defs(&scratch, &reg, result, module_qn, root, source);
+     /* Finalize after all per-file adds so lookups during the walk
+      * use the hash buckets. */
+     cbm_registry_finalize(&reg);
+
+     RustLSPContext ctx;
+-    rust_lsp_init(&ctx, arena, source, source_len, &reg, module_qn, &result->resolved_calls);
++    rust_lsp_init(&ctx, &scratch, source, source_len, &reg, module_qn, &resolved);
+     ctx.cargo_manifest = manifest;
+     /* Let the resolver inject synthetic syntactic calls for operator/macro
+      * desugaring so those recovered calls reach the CALLS-edge pipeline. */
+@@ -5258,6 +5263,21 @@ void cbm_run_rust_lsp_with_manifest(CBMArena *arena, CBMFileResult *result, cons
+
+     rust_lsp_process_file(&ctx, root);
+
++    for (int i = first_call; i < result->calls.count; ++i) {
++        CBMCall *call = &result->calls.items[i];
++        call->callee_name = cbm_arena_strdup(arena, call->callee_name);
++        call->enclosing_func_qn = cbm_arena_strdup(arena, call->enclosing_func_qn);
++    }
++    for (int i = 0; i < resolved.count; ++i) {
++        CBMResolvedCall call = resolved.items[i];
++        call.caller_qn = cbm_arena_strdup(arena, call.caller_qn);
++        call.callee_qn = cbm_arena_strdup(arena, call.callee_qn);
++        if (call.strategy) call.strategy = cbm_arena_strdup(arena, call.strategy);
++        if (call.reason) call.reason = cbm_arena_strdup(arena, call.reason);
++        cbm_resolvedcall_push(&result->resolved_calls, arena, call);
++    }
++    cbm_arena_destroy(&scratch);
++
+     /* Curated attribute proc-macro synthesis (Option B of the
+      * follow-up plan). Runs after the main walk so the synthetic
+      * edges are appended without affecting in-walk attribution. */
+@@ -5275,32 +5295,8 @@ void cbm_run_rust_lsp(CBMArena *arena, CBMFileResult *result, const char *source
+
+ extern const TSLanguage *tree_sitter_rust(void);
+
+-void cbm_run_rust_lsp_cross_with_manifest(CBMArena *arena, const char *source, int source_len,
+-                                          const char *module_qn, CBMRustLSPDef *defs, int def_count,
+-                                          const char **import_names, const char **import_qns,
+-                                          int import_count, TSTree *cached_tree,
+-                                          const struct CBMCargoManifest *manifest,
+-                                          CBMResolvedCallArray *out) {
+-    if (!source || source_len <= 0 || !out)
+-        return;
+-
+-    TSParser *parser = NULL;
+-    TSTree *tree = cached_tree;
+-    bool owns_tree = false;
+-    if (!tree) {
+-        parser = ts_parser_new();
+-        if (!parser)
+-            return;
+-        ts_parser_set_language(parser, tree_sitter_rust());
+-        tree = ts_parser_parse_string(parser, NULL, source, source_len);
+-        owns_tree = true;
+-        if (!tree) {
+-            ts_parser_delete(parser);
+-            return;
+-        }
+-    }
+-    TSNode root = ts_tree_root_node(tree);
+-
++CBMTypeRegistry cbm_rust_cross_registry(CBMArena *arena, const char *module_qn,
++                                         CBMRustLSPDef *defs, int def_count) {
+     /* Build registry from cross-file defs + stdlib. */
+     CBMTypeRegistry reg;
+     cbm_registry_init(&reg, arena);
+@@ -5401,12 +5397,49 @@ void cbm_run_rust_lsp_cross_with_manifest(CBMArena *arena, const char *source, i
+         }
+     }
+
+-    /* Run the per-file walker. */
+-    /* Finalise the cross-file registry now that all defs are added. */
+     cbm_registry_finalize(&reg);
++    reg.read_only = true;
++    return reg;
++}
++
++void cbm_run_rust_lsp_cross_with_manifest(CBMArena *arena, const char *source, int source_len,
++                                          const char *module_qn, CBMRustLSPDef *defs, int def_count,
++                                          const char **import_names, const char **import_qns,
++                                          int import_count, TSTree *cached_tree,
++                                          const struct CBMCargoManifest *manifest,
++                                          CBMResolvedCallArray *out) {
++    CBMTypeRegistry reg = cbm_rust_cross_registry(arena, module_qn, defs, def_count);
++    cbm_rust_resolve_file(arena, source, source_len, module_qn, &reg, import_names, import_qns,
++                          import_count, cached_tree, manifest, out);
++}
++
++void cbm_rust_resolve_file(CBMArena *arena, const char *source, int source_len,
++                           const char *module_qn, const CBMTypeRegistry *registry,
++                           const char **import_names, const char **import_qns,
++                           int import_count, TSTree *cached_tree,
++                           const struct CBMCargoManifest *manifest, CBMResolvedCallArray *out) {
++    if (!source || source_len <= 0 || !out)
++        return;
++
++    TSParser *parser = NULL;
++    TSTree *tree = cached_tree;
++    bool owns_tree = false;
++    if (!tree) {
++        parser = ts_parser_new();
++        if (!parser)
++            return;
++        ts_parser_set_language(parser, tree_sitter_rust());
++        tree = ts_parser_parse_string(parser, NULL, source, source_len);
++        owns_tree = true;
++        if (!tree) {
++            ts_parser_delete(parser);
++            return;
++        }
++    }
++    TSNode root = ts_tree_root_node(tree);
+
+     RustLSPContext ctx;
+-    rust_lsp_init(&ctx, arena, source, source_len, &reg, module_qn, out);
++    rust_lsp_init(&ctx, arena, source, source_len, registry, module_qn, out);
+     /* Workspace/dependency awareness for cross-CRATE path routing (#56).
+      * Mirrors the single-file path (cbm_run_rust_lsp_with_manifest). NULL
+      * when no Cargo.toml was parsed — in-crate resolution is unaffected. */
+diff --git a/internal/cbm/lsp/rust_lsp.h b/internal/cbm/lsp/rust_lsp.h
+index 3025657612170dcd7547fb4a3f3e5934571875ca..cc3b8b81cd0d04c8b15cbf78e46076acc1695c5f 100644
+--- a/internal/cbm/lsp/rust_lsp.h
++++ b/internal/cbm/lsp/rust_lsp.h
+@@ -296,6 +296,14 @@ void cbm_run_rust_lsp_cross_with_manifest(CBMArena *arena, const char *source, i
+                                           const struct CBMCargoManifest *manifest,
+                                           CBMResolvedCallArray *out);
+
++CBMTypeRegistry cbm_rust_cross_registry(CBMArena *arena, const char *module_qn,
++                                         CBMRustLSPDef *defs, int def_count);
++void cbm_rust_resolve_file(CBMArena *arena, const char *source, int source_len,
++                           const char *module_qn, const CBMTypeRegistry *registry,
++                           const char **import_names, const char **import_qns,
++                           int import_count, TSTree *cached_tree,
++                           const struct CBMCargoManifest *manifest, CBMResolvedCallArray *out);
++
+ /* Per-file input for batch cross-file Rust LSP processing. */
+ typedef struct {
+     const char *source;
 diff --git a/src/pipeline/import_local_name.h b/src/pipeline/import_local_name.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..bb75d08cb1b26eb194722394bae7e98b245814da
@@ -193,7 +347,7 @@ index 5c66863dfccd50b6781885fe8cb2ddef64644da1..20cd61dc83f18f5809cb9121e9b0e5b4
   *
   * Per-file LSPs (notably py_lsp) sometimes emit `callee_qn` as the raw
 diff --git a/src/pipeline/pass_calls.c b/src/pipeline/pass_calls.c
-index 2e27adc1860e7fc0cb70490f2b2d94a83034ba93..711a497cd07adf629cdfe03d91e4bffe36ceb9b2 100644
+index 2e27adc1860e7fc0cb70490f2b2d94a83034ba93..6521397e94f3ff8539072aa233f54a2c07a69ec8 100644
 --- a/src/pipeline/pass_calls.c
 +++ b/src/pipeline/pass_calls.c
 @@ -18,6 +18,7 @@ enum { PC_RING = 4, PC_RING_MASK = 3, PC_SIG_SCAN = 15, PC_REGEX_GRP = 2 };
@@ -294,7 +448,15 @@ index 2e27adc1860e7fc0cb70490f2b2d94a83034ba93..711a497cd07adf629cdfe03d91e4bffe
      if (lsp) {
          const cbm_gbuf_node_t *target_node =
              cbm_pipeline_lsp_target_node(ctx->gbuf, ctx->project_name, lsp->callee_qn);
-@@ -600,6 +586,7 @@ int cbm_pipeline_pass_calls(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *file
+@@ -570,6 +556,7 @@ int cbm_pipeline_pass_calls(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *file
+     int errors = 0;
+
+     for (int i = 0; i < file_count; i++) {
++        cbm_pipeline_progress("calls", i, file_count);
+         if (cbm_pipeline_check_cancel(ctx)) {
+             return CBM_NOT_FOUND;
+         }
+@@ -600,6 +587,7 @@ int cbm_pipeline_pass_calls(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *file
          char *module_qn = cbm_pipeline_fqn_module_dir(ctx->project_name, rel,
                                                        pc_module_is_dir(files[i].language));
  
@@ -302,7 +464,7 @@ index 2e27adc1860e7fc0cb70490f2b2d94a83034ba93..711a497cd07adf629cdfe03d91e4bffe
          /* Resolve each call */
          for (int c = 0; c < result->calls.count; c++) {
              CBMCall *call = &result->calls.items[c];
-@@ -607,14 +594,15 @@ int cbm_pipeline_pass_calls(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *file
+@@ -607,14 +595,15 @@ int cbm_pipeline_pass_calls(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *file
                  continue;
              }
              total_calls++;
@@ -321,7 +483,7 @@ index 2e27adc1860e7fc0cb70490f2b2d94a83034ba93..711a497cd07adf629cdfe03d91e4bffe
          free_import_map(imp_keys, imp_vals, imp_count);
          if (result_owned) {
 diff --git a/src/pipeline/pass_definitions.c b/src/pipeline/pass_definitions.c
-index f0816068c25640ff77cf488b95c08693cda69e34..bd84462261bc5c70f89198001f8df000ec8a5fbc 100644
+index f0816068c25640ff77cf488b95c08693cda69e34..f6bfda30cf8341fb34a93af8236e302e5ac37178 100644
 --- a/src/pipeline/pass_definitions.c
 +++ b/src/pipeline/pass_definitions.c
 @@ -22,6 +22,7 @@ enum { PD_JSON_FIELD_OVERHEAD = 6 };
@@ -375,8 +537,26 @@ index f0816068c25640ff77cf488b95c08693cda69e34..bd84462261bc5c70f89198001f8df000
              count++;
          }
      }
+@@ -476,6 +499,7 @@ int cbm_pipeline_pass_definitions(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t
+      * Functions, ...) so any file's IMPORTS can resolve against the
+      * complete in-memory graph in Phase 2. */
+     for (int i = 0; i < file_count; i++) {
++        cbm_pipeline_progress("definitions", i, file_count);
+         if (cbm_pipeline_check_cancel(ctx)) {
+             return CBM_NOT_FOUND;
+         }
+@@ -504,6 +528,9 @@ int cbm_pipeline_pass_definitions(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t
+             continue;
+         }
+
++        // Cross-file resolution reparses source on demand.
++        cbm_free_tree(result);
++
+         /* Create nodes for each definition */
+         for (int d = 0; d < result->defs.count; d++) {
+             process_def(ctx, &result->defs.items[d], rel);
 diff --git a/src/pipeline/pass_lsp_cross.c b/src/pipeline/pass_lsp_cross.c
-index 31a7500aabb17f6ff9ec97f7db89d8acaced5dbb..8d50d4aacbf5b7f2dcb62f4c042632a769682eea 100644
+index 31a7500aabb17f6ff9ec97f7db89d8acaced5dbb..7befb601c2dc2a0d061044f166098b95e6dbd28f 100644
 --- a/src/pipeline/pass_lsp_cross.c
 +++ b/src/pipeline/pass_lsp_cross.c
 @@ -15,6 +15,7 @@
@@ -408,6 +588,59 @@ index 31a7500aabb17f6ff9ec97f7db89d8acaced5dbb..8d50d4aacbf5b7f2dcb62f4c042632a7
          keys[count] = local;
          vals[count] = target->qualified_name; /* borrowed from gbuf */
          count++;
+@@ -566,12 +557,25 @@ int cbm_pipeline_pass_lsp_cross(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *
+     CBMLSPDef *all_defs = cbm_pxc_collect_all_defs(cache, files, file_count, ctx->project_name,
+                                                    def_modules, &def_count);
+
++    CBMArena rust_arena;
++    CBMTypeRegistry rust_registry = {0};
++    if (have_rust) {
++        cbm_arena_init(&rust_arena);
++        CBMRustLSPDef *defs = pxc_lspdefs_to_rust(&rust_arena, all_defs, def_count);
++        if (def_count > 0 && !defs) {
++            cbm_log_error("pass.err", "pass", "lsp_cross", "phase", "rust_defs");
++        } else {
++            rust_registry = cbm_rust_cross_registry(&rust_arena, ctx->project_name, defs, def_count);
++        }
++    }
++
+     int processed = 0;
+     int skipped_no_lsp = 0;
+     int skipped_no_source = 0;
+     int per_lang_calls = 0;
+
+     for (int i = 0; i < file_count; i++) {
++        cbm_pipeline_progress("lsp_cross", i, file_count);
+         if (!cache[i])
+             continue;
+         CBMLanguage lang = files[i].language;
+@@ -599,7 +603,16 @@ int cbm_pipeline_pass_lsp_cross(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *
+         pxc_build_import_map(ctx->gbuf, ctx->project_name, files[i].rel_path, &imp_keys, &imp_vals,
+                              &imp_count);
+
+-        if (lang == CBM_LANG_JAVASCRIPT || lang == CBM_LANG_TYPESCRIPT || lang == CBM_LANG_TSX) {
++        if (lang == CBM_LANG_RUST && rust_registry.read_only) {
++            CBMArena scratch;
++            cbm_arena_init(&scratch);
++            CBMResolvedCallArray out = {0};
++            cbm_rust_resolve_file(&scratch, source, source_len, def_modules[i], &rust_registry,
++                                  imp_keys, imp_vals, imp_count, cache[i]->cached_tree,
++                                  g_pxc_rust_manifest, &out);
++            pxc_append_results(&cache[i]->arena, &cache[i]->resolved_calls, &out);
++            cbm_arena_destroy(&scratch);
++        } else if (lang == CBM_LANG_JAVASCRIPT || lang == CBM_LANG_TYPESCRIPT || lang == CBM_LANG_TSX) {
+             bool js, jsx, dts;
+             cbm_pxc_ts_modes(lang, files[i].rel_path, &js, &jsx, &dts);
+             cbm_pxc_run_one_ts(cache[i], source, source_len, def_modules[i], all_defs, def_count,
+@@ -615,6 +628,8 @@ int cbm_pipeline_pass_lsp_cross(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *
+         free(source);
+     }
+
++    if (have_rust)
++        cbm_arena_destroy(&rust_arena);
+     free(all_defs);
+     for (int i = 0; i < file_count; i++)
+         free(def_modules[i]);
 diff --git a/src/pipeline/pass_parallel.c b/src/pipeline/pass_parallel.c
 index fefcf736a94157aecdda4f356cf1bdca4322b819..039dd28b24f0937e87e0b8fe862171c224329acb 100644
 --- a/src/pipeline/pass_parallel.c
@@ -536,7 +769,7 @@ index fefcf736a94157aecdda4f356cf1bdca4322b819..039dd28b24f0937e87e0b8fe862171c2
  
  /* Resolve usages for one file. */
 diff --git a/src/pipeline/pass_semantic.c b/src/pipeline/pass_semantic.c
-index 3c3c76da7edf17feded884defc71e6df485dc180..d50ff0e1d8183a786c45b9adced4dd8b61145327 100644
+index 3c3c76da7edf17feded884defc71e6df485dc180..8b76c5adbee51ba2d5377b0eb9f4c9a84c6d69d0 100644
 --- a/src/pipeline/pass_semantic.c
 +++ b/src/pipeline/pass_semantic.c
 @@ -16,6 +16,7 @@
@@ -568,8 +801,16 @@ index 3c3c76da7edf17feded884defc71e6df485dc180..d50ff0e1d8183a786c45b9adced4dd8b
          }
      }
  
+@@ -531,6 +528,7 @@ int cbm_pipeline_pass_semantic(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *f
+     int errors = 0;
+
+     for (int i = 0; i < file_count; i++) {
++        cbm_pipeline_progress("semantic", i, file_count);
+         if (cbm_pipeline_check_cancel(ctx)) {
+             return CBM_NOT_FOUND;
+         }
 diff --git a/src/pipeline/pass_usages.c b/src/pipeline/pass_usages.c
-index 7f9c72c826c6a516a9db165ffcec32fc18816bba..852b7afdaa4534fa8fc051799ed0172acfef2b43 100644
+index 7f9c72c826c6a516a9db165ffcec32fc18816bba..a9180b0ce19abea0071fc67a6abfee53b3f6306f 100644
 --- a/src/pipeline/pass_usages.c
 +++ b/src/pipeline/pass_usages.c
 @@ -15,6 +15,7 @@
@@ -601,3 +842,44 @@ index 7f9c72c826c6a516a9db165ffcec32fc18816bba..852b7afdaa4534fa8fc051799ed0172a
          }
      }
  
+@@ -321,6 +318,7 @@ int cbm_pipeline_pass_usages(cbm_pipeline_ctx_t *ctx, const cbm_file_info_t *fil
+     int errors = 0;
+
+     for (int i = 0; i < file_count; i++) {
++        cbm_pipeline_progress("usages", i, file_count);
+         if (cbm_pipeline_check_cancel(ctx)) {
+             return CBM_NOT_FOUND;
+         }
+diff --git a/src/pipeline/pipeline.c b/src/pipeline/pipeline.c
+index 1cdfda02b2e62d4c9d30d32502d43ff6e8149f54..a1df7dde3d8e86dacdec04f906375fbca42ee4d7 100644
+--- a/src/pipeline/pipeline.c
++++ b/src/pipeline/pipeline.c
+@@ -135,6 +135,15 @@ static const char *itoa_buf(int val) {
+     return bufs[i];
+ }
+
++void cbm_pipeline_progress(const char *phase, int files, int total) {
++    enum { PROGRESS_INTERVAL = 32, BYTES_PER_MIB = 1024 * 1024 };
++    if (files % PROGRESS_INTERVAL == 0 || files == total) {
++        cbm_log_info("lms.graph.progress", "phase", phase, "files", itoa_buf(files),
++                     "total", itoa_buf(total), "rss_mb",
++                     itoa_buf((int)(cbm_mem_rss() / BYTES_PER_MIB)));
++    }
++}
++
+ /* Log current + peak RSS at a pipeline phase boundary (memory profiling). */
+ static void log_phase_mem(const char *phase) {
+     enum { PL_BYTES_PER_MB = 1024 * 1024 };
+diff --git a/src/pipeline/pipeline_internal.h b/src/pipeline/pipeline_internal.h
+index af1a8de121d2f2cbc5daa463f8bdfd621a3d2da4..53195ba05083dad1b8084df1dd82743caca1da30 100644
+--- a/src/pipeline/pipeline_internal.h
++++ b/src/pipeline/pipeline_internal.h
+@@ -136,6 +136,8 @@ CBMHashTable *cbm_pkgmap_build_from_files(const cbm_file_info_t *files, int file
+ /* Free pkgmap and all owned strings. */
+ void cbm_pkgmap_free(CBMHashTable *pkgmap);
+
++void cbm_pipeline_progress(const char *phase, int files, int total);
++
+ /* Check cancellation. Returns non-zero if cancelled. */
+ static inline int cbm_pipeline_check_cancel(const cbm_pipeline_ctx_t *ctx) {
+     return atomic_load(ctx->cancelled) ? CBM_NOT_FOUND : 0;
