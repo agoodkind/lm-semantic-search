@@ -23,7 +23,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       CGO_ENABLED: '1'
-      CLAUDE_CONTEXTD_MODEL_CACHE_ROOT: ${{ github.workspace }}/.make/ci-models
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,7 +45,7 @@ jobs:
       - name: Cache offline embedding models
         uses: actions/cache@v6
         with:
-          path: ${{ env.CLAUDE_CONTEXTD_MODEL_CACHE_ROOT }}
+          path: .make/ci-models
           key: lms-offline-models-v1-${{ hashFiles('internal/offlinemodel/**') }}
       - uses: agoodkind/go-makefile/.github/actions/install-golangci-lint@main
       - name: Run build-check quality gate
@@ -70,6 +69,7 @@ jobs:
         run: make build
       - name: Run offline live acceptance suite
         env:
+          CLAUDE_CONTEXTD_MODEL_CACHE_ROOT: ${{ github.workspace }}/.make/ci-models
           GO_MK_CGO_CACHE_KEY: ${{ steps.cgo-deps.outputs.cgo-cache-key }}
           GO_MK_CGO_CACHE_HIT: ${{ steps.cgo-deps.outputs.cgo-cache-hit }}
         run: make offline-live
