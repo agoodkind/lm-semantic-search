@@ -104,6 +104,45 @@ func TestDeduplicateChunks(t *testing.T) {
 	}
 }
 
+func TestDeduplicateChunksPreservesSplitPassages(t *testing.T) {
+	t.Parallel()
+
+	parent := model.StoredChunk{
+		RelativePath: "watch.ts",
+		StartLine:    1,
+		EndLine:      8,
+		Content:      "openreadopen",
+	}
+	parts, _ := SplitChunksToByteBudget([]model.StoredChunk{parent}, 4)
+	hits := DeduplicateChunks([]model.StoredChunk{parts[1], parts[0], parts[1], parts[2]})
+	if len(hits) != 3 || hits[0].Content != "read" || hits[1].SplitPart != 1 ||
+		hits[2].SplitPart != 9 {
+		t.Fatalf("expected three distinct passages in rank order, got %+v", hits)
+	}
+}
+
+func TestDeduplicateChunksWithOverlappingParents(t *testing.T) {
+	t.Parallel()
+
+	intro := model.StoredChunk{
+		RelativePath: "guide.md",
+		StartLine:    1,
+		EndLine:      9,
+		Content:      "setup steps",
+	}
+	section := model.StoredChunk{
+		RelativePath: "guide.md",
+		StartLine:    5,
+		EndLine:      28,
+		Content:      "stepsnotes",
+	}
+	parts, _ := SplitChunksToByteBudget([]model.StoredChunk{section}, 5)
+	hits := DeduplicateChunks([]model.StoredChunk{parts[1], intro, parts[0]})
+	if len(hits) != 2 || hits[0].Content != "notes" || hits[1].Content != intro.Content {
+		t.Fatalf("expected notes and setup steps without repeating steps, got %+v", hits)
+	}
+}
+
 func TestHitsFromResultSetReturnsIncompleteResultError(t *testing.T) {
 	t.Parallel()
 
