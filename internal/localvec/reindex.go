@@ -44,9 +44,9 @@ func (store *Store) Reindex(
 		return err
 	}
 
-	if _, exists, err := stored.rowCount(); err != nil {
+	if observation, err := stored.observe(); err != nil {
 		return err
-	} else if !exists {
+	} else if observation.State == semantic.CollectionStateAbsent {
 		return semantic.ErrCollectionMissing
 	}
 
@@ -83,6 +83,8 @@ func (store *Store) writeRows(
 	progress func(semantic.Progress),
 	reuse map[string]model.ReuseVector,
 ) error {
+	defer stored.pin().Release()
+
 	started := time.Now()
 	embedded, err := store.embedRows(ctx, chunks, reuse)
 	if err == nil {
@@ -133,9 +135,9 @@ func (store *Store) PromoteStaging(
 	}
 
 	live.mutex.Lock()
-	defer live.mutex.Unlock()
+	defer live.unlockAfterUse()
 	staging.mutex.Lock()
-	defer staging.mutex.Unlock()
+	defer staging.unlockAfterUse()
 	if err := staging.loadLocked(); err != nil {
 		return err
 	}
@@ -172,6 +174,7 @@ func (store *Store) PromoteStaging(
 	live.keys = staging.keys
 	live.index = staging.index
 	live.dimensions = staging.dimensions
+	live.idleRows = nil
 	live.loaded = true
 	live.exists = true
 	staging.rows = nil

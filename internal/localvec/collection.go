@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"goodkind.io/lm-semantic-search/indexmetrics"
 
@@ -27,6 +28,9 @@ type collection struct {
 	name       string
 	path       string
 	mutex      sync.RWMutex
+	idle       *time.Timer
+	pins       int
+	idleRows   *int32
 	rows       []row
 	reuseRows  map[string]int
 	keys       *rowKeys
@@ -43,6 +47,9 @@ func newCollection(name string, path string) *collection {
 		name:       name,
 		path:       path,
 		mutex:      sync.RWMutex{},
+		idle:       nil,
+		pins:       0,
+		idleRows:   nil,
 		rows:       nil,
 		reuseRows:  nil,
 		keys:       nil,
@@ -72,7 +79,7 @@ func (stored *collection) reuseVectorsForKeys(
 	keys map[string]struct{},
 ) (map[string]model.ReuseVector, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return nil, err
 	}
@@ -100,7 +107,7 @@ func (stored *collection) reuseVectorsForKeys(
 
 func (stored *collection) snapshot() ([]row, bool, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return nil, false, err
 	}
@@ -108,19 +115,9 @@ func (stored *collection) snapshot() ([]row, bool, error) {
 	return cloneRows(stored.rows), stored.exists, nil
 }
 
-func (stored *collection) rowCount() (int32, bool, error) {
-	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
-	if err := stored.loadLocked(); err != nil {
-		return 0, false, err
-	}
-
-	return safeInt32(len(stored.rows)), stored.exists, nil
-}
-
 func (stored *collection) vectorCount() (int, bool, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return 0, false, err
 	}
@@ -137,7 +134,7 @@ func (stored *collection) nearest(
 	count int,
 ) ([]row, []float32, bool, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return nil, nil, false, err
 	}
@@ -193,7 +190,7 @@ func (stored *collection) mutate(
 	requireExisting bool,
 ) error {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return err
 	}
@@ -243,7 +240,7 @@ func (stored *collection) rewrite(
 	transform func([]row) ([]row, error),
 ) error {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return err
 	}
@@ -267,10 +264,7 @@ func (stored *collection) rewrite(
 func (stored *collection) drop() error {
 	stored.mutex.Lock()
 	defer stored.mutex.Unlock()
-	if stored.index != nil {
-		stored.index.Close()
-		stored.index = nil
-	}
+	stored.discardLoadedLocked()
 
 	if err := os.RemoveAll(stored.path); err != nil {
 		slog.Error(
@@ -287,9 +281,6 @@ func (stored *collection) drop() error {
 	}
 
 	stored.journal = journal{count: 0, bytes: 0}
-	stored.rows = nil
-	stored.reuseRows = nil
-	stored.keys = nil
 	stored.dimensions = 0
 	stored.loaded = true
 	stored.exists = false
@@ -302,6 +293,7 @@ func (stored *collection) loadLocked() error {
 		return nil
 	}
 
+	stored.idleRows = nil
 	info, err := os.Stat(stored.path)
 	if errors.Is(err, os.ErrNotExist) {
 		stored.loaded = true

@@ -560,7 +560,7 @@ func genericHit(stored row, score float64, declared []lmcollection.ScalarColumn)
 
 func (stored *collection) ensure(dimensions int) error {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return err
 	}
@@ -586,7 +586,7 @@ func (stored *collection) ensure(dimensions int) error {
 
 func (stored *collection) width() (int, bool, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return 0, false, err
 	}
@@ -595,7 +595,7 @@ func (stored *collection) width() (int, bool, error) {
 
 func (stored *collection) upsert(added []row) error {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return err
 	}
@@ -639,7 +639,7 @@ func (stored *collection) selectRows(keep func(row) bool, limit int, withVectors
 	error,
 ) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return nil, err
 	}
@@ -672,7 +672,7 @@ func (stored *collection) selectRows(keep func(row) bool, limit int, withVectors
 
 func (stored *collection) deleteWhere(remove func(row) bool) (int64, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return 0, err
 	}

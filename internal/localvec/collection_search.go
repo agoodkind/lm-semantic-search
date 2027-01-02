@@ -136,7 +136,7 @@ func (stored *collection) rankCandidates(
 	depth int,
 ) ([]scoredRow, error) {
 	stored.mutex.Lock()
-	defer stored.mutex.Unlock()
+	defer stored.unlockAfterUse()
 	if err := stored.loadLocked(); err != nil {
 		return nil, err
 	}

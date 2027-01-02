@@ -34,10 +34,12 @@ type journal struct {
 	bytes int
 }
 
-type mutation struct {
+type mutation = journalEntry[row]
+
+type journalEntry[T row | rowLabel] struct {
 	Sequence int      `json:"sequence"`
 	Remove   []uint64 `json:"remove"`
-	Put      []row    `json:"put"`
+	Put      []T      `json:"put"`
 }
 
 func (stored *collection) journals() bool {
@@ -247,29 +249,37 @@ func (stored *collection) replay() error {
 	return nil
 }
 
-func (stored *collection) applySegment(name string, live map[uint64]row) error {
-	next := stored.journal.count + 1
+func readSegment[T row | rowLabel](dir, name string, next int) (journalEntry[T], int, error) {
+	var delta journalEntry[T]
 	if name != segmentName(next) {
-		return errJournal
+		return delta, 0, errJournal
 	}
 
-	data, err := os.ReadFile(filepath.Join(stored.path, name))
+	data, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
-		return journalError("read journal segment", err)
+		return delta, 0, journalError("read journal segment", err)
 	}
 
 	size := len(data) - checksumSize
 	if size <= 0 || crc32.ChecksumIEEE(data[:size]) != binary.LittleEndian.Uint32(data[size:]) {
-		return errJournal
+		return delta, 0, errJournal
 	}
 
-	var delta mutation
 	if err := json.Unmarshal(data[:size], &delta); err != nil {
-		return journalError("decode journal segment", err)
+		return delta, 0, journalError("decode journal segment", err)
 	}
 
 	if delta.Sequence != next {
-		return errJournal
+		return delta, 0, errJournal
+	}
+
+	return delta, len(data), nil
+}
+
+func (stored *collection) applySegment(name string, live map[uint64]row) error {
+	delta, size, err := readSegment[row](stored.path, name, stored.journal.count+1)
+	if err != nil {
+		return err
 	}
 
 	for _, label := range delta.Remove {
@@ -288,8 +298,8 @@ func (stored *collection) applySegment(name string, live map[uint64]row) error {
 		live[r.Label] = r
 	}
 
-	stored.journal.count = next
-	stored.journal.bytes += len(data)
+	stored.journal.count = delta.Sequence
+	stored.journal.bytes += size
 
 	return nil
 }
